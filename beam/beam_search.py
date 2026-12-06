@@ -1,4 +1,4 @@
-from shared import hp_energy, is_valid_fold, track_performance
+from shared import STANDARD_HP, energy, is_valid_fold, track_performance
 
 DIRECTIONS = ((1, 0), (0, 1), (-1, 0), (0, -1))
 DOWN = (0, -1)
@@ -10,12 +10,12 @@ def _bounding_box_area(fold):
 
 
 @track_performance
-def beam_search(sequence, beam_width=100, *, counters):
+def beam_search(sequence, beam_width=100, params=STANDARD_HP, *, counters):
     """Return the best fold and its energy for an HP-encoded sequence.
 
     Grow the chain one residue at a time; at each step extend every fold in
     the beam in all free directions and keep the `beam_width` best children
-    (lowest energy, then smallest bounding box).
+    (lowest energy under `params`, then smallest bounding box).
 
     Search-space reduction: residues 0 and 1 are fixed at (0,0) and (1,0) and
     the first turn must go up (removes rotations/reflections); occupied cells
@@ -52,10 +52,10 @@ def beam_search(sequence, beam_width=100, *, counters):
             raise RuntimeError("Every partial fold in the beam was trapped; increase beam_width")
 
         prefix = sequence[:i + 1]
-        children.sort(key=lambda f: (hp_energy(prefix, f), _bounding_box_area(f)))
+        children.sort(key=lambda f: (energy(prefix, f, params), _bounding_box_area(f)))
         counters["pruned"] += max(0, len(children) - beam_width)
         beam = children[:beam_width]
 
     best = beam[0]
     assert is_valid_fold(sequence, best)
-    return best, hp_energy(sequence, best)
+    return best, energy(sequence, best, params)
