@@ -12,16 +12,38 @@ python -m venv .venv
 .venv/bin/python main.py      # experiments: ~7 minutes, writes results/
 ```
 
+To fold your own sequence with both algorithms:
+
+```bash
+.venv/bin/python main.py --sequence ACDEFGHIKLMNPQRSTVWY --beam-width 50 --sa-iterations 10000
+```
+
+| Option | Meaning | Default |
+|---|---|---|
+| `--sequence` | Amino acid sequence (one-letter codes); its length is the protein length | none: run the experiments |
+| `--beam-width` | Beam Search width B (its computational budget) | 50 |
+| `--sa-iterations` | SA iteration budget | 10000 |
+| `--seed` | SA random seed | 0 |
+| `--hh`, `--hp`, `--pp` | Contact energies for H-H, H-P and P-P pairs | −1, 0, 0 |
+
+For each algorithm it prints the energy, whether the fold is valid, the
+candidates explored (valid and invalid), pruned folds (Beam Search), time, peak
+memory, and the fold both as moves (`R`, `U`, `L`, `D` per bond) and as
+coordinates. It also saves a plot to `results/custom_fold_beam.png` and
+`results/custom_fold_sa.png`. Invalid letters or parameters give a short error
+message.
+
 | Path | Contents |
 |---|---|
 | `shared/encoding.py` | Amino acid → H/P conversion |
-| `shared/lattice.py` | Fold validity, straight fold, pivot move |
+| `shared/lattice.py` | Fold validity, straight fold, pivot move, fold as moves |
 | `shared/energy.py` | Energy function |
 | `shared/metrics.py` | Time, memory and candidate counting decorator |
 | `shared/visualization.py` | Fold plot and comparison charts |
 | `sa/simulated_annealing.py` | Simulated Annealing |
 | `beam/beam_search.py` | Beam Search |
-| `experiments.py`, `main.py` | Experiment runner |
+| `experiments.py` | Experiment runner |
+| `main.py` | Command line: run the experiments or fold one sequence |
 | `tests/test_project.py` | Correctness tests |
 | `results/` | Generated CSV, summary table and plots |
 | `data/proteinas_test.csv` | Dataset: 4,000 protein sequences, 50–300 residues |
@@ -256,8 +278,10 @@ residue drops as n grows. The measurements below confirm both.
   code down noticeably; it is on for both algorithms, so the comparison is
   fair, but absolute times are higher than without it.
 
-Everything is reproducible with `python main.py`; all raw runs are in
-`results/results.csv` and the table in `results/summary.md`.
+Everything is reproducible with `python main.py`. All 108 runs are in
+`results/results.csv`, one row each, including the predicted structure in the
+`fold` column (one move letter per bond, starting at `(0, 0)`). The table is in
+`results/summary.md`.
 
 ## 10. Results and comparison
 
@@ -324,9 +348,7 @@ Best folds found for TEST_P00183 (50 residues, black = H, white = P):
 - Beam Search can still prune away the partial fold that leads to the optimum,
   since early decisions are never revisited.
 - Times include `tracemalloc` overhead.
-- The program reads its input from the dataset; there is no command-line
-  option for a custom sequence, and optional structural constraints are not
-  supported.
+- Optional structural constraints (e.g. fixed positions) are not supported.
 
 ### Conclusions
 
