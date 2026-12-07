@@ -10,12 +10,11 @@ from statistics import mean
 
 import matplotlib
 matplotlib.use("Agg")  # save figures to files, no window
-import matplotlib.pyplot as plt
 
 from beam import beam_search
 from sa import simulated_annealing
 from shared import is_valid_fold, to_hp
-from shared.visualization import plot_by_length, plot_fold
+from shared.visualization import save_plots
 
 DATA_FILE = Path(__file__).parent / "data" / "proteinas_test.csv"
 RESULTS_DIR = Path(__file__).parent / "results"
@@ -132,33 +131,6 @@ def write_summary(summary):
     print("\n".join(lines))
 
 
-def save_plots(summary, folds):
-    lengths = [s["length"] for s in summary]
-
-    fig, _ = plot_by_length(lengths, {
-        "Beam Search": [s["beam_energy"] for s in summary],
-        "SA (mean of seeds)": [s["sa_mean_energy"] for s in summary],
-        "SA (best seed)": [s["sa_best_energy"] for s in summary],
-    }, ylabel="Energy (lower is better)", title="Final energy vs sequence length")
-    fig.savefig(RESULTS_DIR / "energy_vs_length.png", dpi=150)
-
-    fig, _ = plot_by_length(lengths, {
-        "Beam Search": [s["beam_time_s"] for s in summary],
-        "SA (one run)": [s["sa_time_s"] for s in summary],
-    }, ylabel="Execution time (s)", title="Execution time vs sequence length")
-    fig.savefig(RESULTS_DIR / "time_vs_length.png", dpi=150)
-
-    # Example structures: the first protein of the shortest length, best fold of each algorithm.
-    protein_id = next(key[0] for key in folds)
-    for algorithm, name in (("Beam Search", "beam"), ("SA", "sa")):
-        options = [value for key, value in folds.items() if key[:2] == (protein_id, algorithm)]
-        sequence, fold, energy = min(options, key=lambda value: value[2])
-        fig, _ = plot_fold(sequence, fold, title=f"{algorithm}: {protein_id}, E = {energy:.0f}")
-        fig.savefig(RESULTS_DIR / f"fold_{name}.png", dpi=150, bbox_inches="tight")
-
-    plt.close("all")
-
-
 def run_experiments():
     """Run both algorithms on the dataset and save the CSV, summary table and plots."""
     RESULTS_DIR.mkdir(exist_ok=True)
@@ -166,4 +138,4 @@ def run_experiments():
     write_csv(runs)
     summary = summarise(runs)
     write_summary(summary)
-    save_plots(summary, folds)
+    save_plots(summary, folds, RESULTS_DIR)
