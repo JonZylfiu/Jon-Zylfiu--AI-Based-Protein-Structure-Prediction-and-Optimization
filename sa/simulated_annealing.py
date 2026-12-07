@@ -5,22 +5,32 @@ from shared import track_performance
 
 
 @track_performance
-def simulated_annealing(sequence, initial_temp=2.0, cooling_rate=0.995,
-                        seed=None, params=STANDARD_HP, *, counters):
-    """Return the best fold and its energy for an HP-encoded sequence."""
-    if initial_temp <= 0 or not 0 < cooling_rate < 1:
-        raise ValueError("Use a positive temperature and a cooling rate in (0, 1)")
+def simulated_annealing(sequence, max_iterations=10_000, initial_temp=2.0,
+                        final_temp=0.01, seed=None, params=STANDARD_HP, *, counters):
+    """Return the best fold and its energy for an HP-encoded sequence.
+
+    Start from a straight chain and try `max_iterations` random pivot moves.
+    A better (or equal) fold is always accepted; a worse one is accepted with
+    probability exp(-delta / T). T cools geometrically from `initial_temp` to
+    `final_temp` over the run, so `max_iterations` is the computational budget.
+
+    Complexity: O(max_iterations * n) time, O(n) memory for n residues.
+    """
+    if initial_temp <= final_temp or final_temp <= 0 or max_iterations < 1:
+        raise ValueError("Use initial_temp > final_temp > 0 and max_iterations >= 1")
 
     rng = random.Random(seed)
     current = straight_fold(sequence)
     current_energy = energy(sequence, current, params)
     best, best_energy = current, current_energy
-    temperature = initial_temp
 
     if len(sequence) < 3:
         return best, best_energy
 
-    while temperature > 0.01:
+    cooling_rate = (final_temp / initial_temp) ** (1 / max_iterations)
+    temperature = initial_temp
+
+    for _ in range(max_iterations):
         pivot_index = rng.randrange(1, len(sequence) - 1)
         clockwise = rng.choice([True, False])
         candidate = pivot_move(current, pivot_index, clockwise=clockwise)
