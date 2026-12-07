@@ -14,6 +14,8 @@ def simulated_annealing(sequence, max_iterations=10_000, initial_temp=2.0,
     probability exp(-delta / T). T cools geometrically from `initial_temp` to
     `final_temp` over the run, so `max_iterations` is the computational budget.
 
+    `history` lists (candidates explored, best energy so far) at each improvement.
+
     Complexity: O(max_iterations * n) time, O(n) memory for n residues.
     """
     if initial_temp <= final_temp or final_temp <= 0 or max_iterations < 1:
@@ -23,6 +25,8 @@ def simulated_annealing(sequence, max_iterations=10_000, initial_temp=2.0,
     current = straight_fold(sequence)
     current_energy = energy(sequence, current, params)
     best, best_energy = current, current_energy
+    # Convergence curve: (candidates explored, best energy so far) at each improvement.
+    counters["history"] = [(0, best_energy)]
 
     if len(sequence) < 3:
         return best, best_energy
@@ -47,7 +51,10 @@ def simulated_annealing(sequence, max_iterations=10_000, initial_temp=2.0,
 
                 if current_energy < best_energy:
                     best, best_energy = current, current_energy
+                    explored = counters["valid"] + counters["invalid"]
+                    counters["history"].append((explored, best_energy))
 
         temperature *= cooling_rate
 
+    counters["history"].append((max_iterations, best_energy))  # curve runs to the end
     return best, best_energy

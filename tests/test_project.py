@@ -142,3 +142,19 @@ def test_bad_parameters_raise():
         beam_search("HPH", beam_width=0)
     with pytest.raises(ValueError):
         simulated_annealing("HPH", max_iterations=0)
+
+
+@pytest.mark.parametrize("algorithm", [
+    lambda s: beam_search(s, beam_width=20),
+    lambda s: simulated_annealing(s, max_iterations=2_000, seed=0),
+])
+@pytest.mark.parametrize("sequence", SEQUENCES)
+def test_convergence_history(algorithm, sequence):
+    """The convergence curve never gets worse and ends at the returned energy."""
+    (_, score), metrics = algorithm(sequence)
+    energies = [e for _, e in metrics["history"]]
+    candidates = [c for c, _ in metrics["history"]]
+    assert energies[-1] == score
+    assert energies == sorted(energies, reverse=True)
+    assert candidates == sorted(candidates)
+    assert candidates[-1] <= metrics["candidates"]

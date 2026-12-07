@@ -23,6 +23,7 @@ def beam_search(sequence, beam_width=100, params=STANDARD_HP, *, counters):
 
     Complexity: O(n^2 * k) time, O(n * k) memory for n residues, beam width k.
     `pruned` counts valid partial folds dropped because they fell outside the beam.
+    `history` lists (candidates explored, energy of the best partial fold) per level.
     """
     if beam_width < 1:
         raise ValueError("Beam width must be at least 1")
@@ -30,6 +31,8 @@ def beam_search(sequence, beam_width=100, params=STANDARD_HP, *, counters):
         raise ValueError("Sequence must contain at least one residue")
 
     counters["pruned"] = 0
+    # Convergence curve: (candidates explored, energy of the best partial fold) per level.
+    counters["history"] = [(0, 0)]
     beam = [[(0, 0), (1, 0)][:len(sequence)]]
 
     for i in range(2, len(sequence)):
@@ -55,6 +58,8 @@ def beam_search(sequence, beam_width=100, params=STANDARD_HP, *, counters):
         children.sort(key=lambda f: (energy(prefix, f, params), _bounding_box_area(f)))
         counters["pruned"] += max(0, len(children) - beam_width)
         beam = children[:beam_width]
+        explored = counters["valid"] + counters["invalid"]
+        counters["history"].append((explored, energy(prefix, beam[0], params)))
 
     best = beam[0]
     assert is_valid_fold(sequence, best)

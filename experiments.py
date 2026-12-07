@@ -57,7 +57,8 @@ def run_all(proteins):
 
         for algorithm, seed, job in jobs:
             (fold, energy), metrics = job()
-            folds[protein["protein_id"], algorithm, seed] = (sequence, fold, energy)
+            folds[protein["protein_id"], algorithm, seed] = (sequence, fold, energy,
+                                                            metrics["history"])
             runs.append({
                 "protein_id": protein["protein_id"],
                 "length": n,

@@ -34,6 +34,19 @@ def plot_by_length(lengths, series, *, ylabel, title):
     return fig, ax
 
 
+def plot_convergence(histories, *, title="Convergence"):
+    """Best energy vs candidates explored; `histories` maps label -> [(candidates, energy), ...]."""
+    fig, ax = plt.subplots()
+    for label, history in histories.items():
+        xs, ys = zip(*history)
+        ax.step(xs, ys, where="post", label=label)
+
+    ax.set(xlabel="Candidates explored", ylabel="Best energy so far", title=title)
+    ax.grid(alpha=0.3)
+    ax.legend()
+    return fig, ax
+
+
 def save_plots(summary, folds, results_dir):
     """Save the energy and time comparison charts and the best fold of each algorithm."""
     lengths = [s["length"] for s in summary]
@@ -55,8 +68,17 @@ def save_plots(summary, folds, results_dir):
     protein_id = next(key[0] for key in folds)
     for algorithm, name in (("Beam Search", "beam"), ("SA", "sa")):
         options = [value for key, value in folds.items() if key[:2] == (protein_id, algorithm)]
-        sequence, fold, energy = min(options, key=lambda value: value[2])
+        sequence, fold, energy, _ = min(options, key=lambda value: value[2])
         fig, _ = plot_fold(sequence, fold, title=f"{algorithm}: {protein_id}, E = {energy:.0f}")
         fig.savefig(results_dir / f"fold_{name}.png", dpi=150, bbox_inches="tight")
+
+
+    protein_id = list(folds)[-1][0]
+    n = len(folds[protein_id, "Beam Search", None][0])
+    fig, _ = plot_convergence({
+        "Beam Search (best partial fold)": folds[protein_id, "Beam Search", None][3],
+        "SA (seed 0)": folds[protein_id, "SA", 0][3],
+    }, title=f"Convergence: {protein_id} (n = {n})")
+    fig.savefig(results_dir / "convergence.png", dpi=150)
 
     plt.close("all")
