@@ -5,7 +5,7 @@ import pytest
 
 from beam import beam_search
 from sa import simulated_annealing
-from shared import energy, is_valid_fold, pivot_move, straight_fold, to_hp
+from shared import energy, fold_to_moves, is_valid_fold, pivot_move, straight_fold, to_hp
 
 SQUARE = [(0, 0), (1, 0), (1, 1), (0, 1)]
 STEPS = ((1, 0), (0, 1), (-1, 0), (0, -1))
@@ -45,6 +45,12 @@ def test_length_mismatch_and_empty_are_invalid():
     """Folds that do not match the sequence length are rejected."""
     assert not is_valid_fold("HPH", [(0, 0), (1, 0)])
     assert not is_valid_fold("", [])
+
+
+def test_fold_to_moves():
+    """A fold is written as one direction letter per bond."""
+    assert fold_to_moves(SQUARE) == "RUL"
+    assert fold_to_moves([(0, 0)]) == ""
 
 
 def test_pivot_move_keeps_chain_connected():

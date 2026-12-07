@@ -13,7 +13,7 @@ matplotlib.use("Agg")  # save figures to files, no window
 
 from beam import beam_search
 from sa import simulated_annealing
-from shared import is_valid_fold, to_hp
+from shared import fold_to_moves, is_valid_fold, to_hp
 from shared.visualization import save_plots
 
 DATA_FILE = Path(__file__).parent / "data" / "proteinas_test.csv"
@@ -73,6 +73,7 @@ def run_all(proteins):
                 "log10_search_space": round(log10_search_space(n), 1),
                 "time_s": round(metrics["elapsed_seconds"], 3),
                 "peak_memory_kib": round(metrics["peak_memory_kib"], 1),
+                "fold": fold_to_moves(fold),
             })
     return runs, folds
 

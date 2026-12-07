@@ -48,3 +48,11 @@ def pivot_move(positions, pivot_index, *, clockwise=False):
         candidate.append((pivot_x + dx, pivot_y + dy))
 
     return candidate
+
+
+MOVE_LETTERS = {(1, 0): "R", (0, 1): "U", (-1, 0): "L", (0, -1): "D"}
+
+def fold_to_moves(positions):
+    """Return the fold as one letter per bond (R, U, L, D), e.g. 'RUL' for a square."""
+    return "".join(MOVE_LETTERS[(x2 - x1, y2 - y1)]
+                   for (x1, y1), (x2, y2) in zip(positions, positions[1:]))
