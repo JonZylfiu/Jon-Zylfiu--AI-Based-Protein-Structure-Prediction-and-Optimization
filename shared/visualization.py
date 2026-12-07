@@ -32,3 +32,31 @@ def plot_by_length(lengths, series, *, ylabel, title):
     ax.grid(alpha=0.3)
     ax.legend()
     return fig, ax
+
+
+def save_plots(summary, folds, results_dir):
+    """Save the energy and time comparison charts and the best fold of each algorithm."""
+    lengths = [s["length"] for s in summary]
+
+    fig, _ = plot_by_length(lengths, {
+        "Beam Search": [s["beam_energy"] for s in summary],
+        "SA (mean of seeds)": [s["sa_mean_energy"] for s in summary],
+        "SA (best seed)": [s["sa_best_energy"] for s in summary],
+    }, ylabel="Energy (lower is better)", title="Final energy vs sequence length")
+    fig.savefig(results_dir / "energy_vs_length.png", dpi=150)
+
+    fig, _ = plot_by_length(lengths, {
+        "Beam Search": [s["beam_time_s"] for s in summary],
+        "SA (one run)": [s["sa_time_s"] for s in summary],
+    }, ylabel="Execution time (s)", title="Execution time vs sequence length")
+    fig.savefig(results_dir / "time_vs_length.png", dpi=150)
+
+
+    protein_id = next(key[0] for key in folds)
+    for algorithm, name in (("Beam Search", "beam"), ("SA", "sa")):
+        options = [value for key, value in folds.items() if key[:2] == (protein_id, algorithm)]
+        sequence, fold, energy = min(options, key=lambda value: value[2])
+        fig, _ = plot_fold(sequence, fold, title=f"{algorithm}: {protein_id}, E = {energy:.0f}")
+        fig.savefig(results_dir / f"fold_{name}.png", dpi=150, bbox_inches="tight")
+
+    plt.close("all")
