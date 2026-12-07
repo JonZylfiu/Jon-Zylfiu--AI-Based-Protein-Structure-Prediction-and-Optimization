@@ -29,8 +29,8 @@ To fold your own sequence with both algorithms:
 For each algorithm it prints the energy, whether the fold is valid, the
 candidates explored (valid and invalid), pruned folds (Beam Search), time, peak
 memory, and the fold both as moves (`R`, `U`, `L`, `D` per bond) and as
-coordinates. It also saves a plot to `results/custom_fold_beam.png` and
-`results/custom_fold_sa.png`. Invalid letters or parameters give a short error
+coordinates. It also saves plots to `results/custom_fold_beam.png`,
+`results/custom_fold_sa.png` and `results/custom_convergence.png`. Invalid letters or parameters give a short error
 message.
 
 | Path | Contents |
@@ -270,8 +270,9 @@ residue drops as n grows. The measurements below confirm both.
   seed.
 - **Metrics** (`shared/metrics.py`): final energy, wall-clock time
   (`perf_counter`), peak Python memory (`tracemalloc`), candidates generated
-  (valid and invalid), pruned folds (Beam Search). Every returned fold is
-  checked again with `is_valid_fold`.
+  (valid and invalid), pruned folds (Beam Search), and a convergence history:
+  the best energy so far against the number of candidates explored. Every
+  returned fold is checked again with `is_valid_fold`.
 - **Aggregation:** each value in the table is the mean over the 3 proteins of
   that length.
 - **Environment:** one run on a Mac, Python 3.15. `tracemalloc` slows Python
@@ -287,12 +288,12 @@ Everything is reproducible with `python main.py`. All 108 runs are in
 
 | Length | Beam E | SA mean E | SA best E | Beam time (s) | SA time (s, one run) | Beam candidates | SA candidates | SA valid moves | Beam memory (KiB) | SA memory (KiB) | Search space | All valid |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|
-| 50 | −16.3 | −12.4 | −13.7 | 0.36 | 1.02 | 8,820 | 10,000 | 33% | 119 | 16 | 10^23 | yes |
-| 100 | −40.3 | −26.7 | −30.3 | 1.29 | 1.95 | 18,822 | 10,000 | 28% | 205 | 36 | 10^47 | yes |
-| 150 | −58.0 | −37.1 | −42.3 | 2.94 | 3.05 | 28,821 | 10,000 | 27% | 282 | 55 | 10^71 | yes |
-| 200 | −72.3 | −42.7 | −48.0 | 5.10 | 4.03 | 38,814 | 10,000 | 25% | 355 | 78 | 10^94 | yes |
-| 250 | −89.7 | −51.3 | −60.0 | 7.96 | 5.10 | 48,821 | 10,000 | 25% | 423 | 94 | 10^118 | yes |
-| 300 | −107.0 | −52.5 | −59.3 | 10.86 | 6.04 | 58,820 | 10,000 | 24% | 499 | 114 | 10^142 | yes |
+| 50 | −16.3 | −12.4 | −13.7 | 0.41 | 1.10 | 8,820 | 10,000 | 33% | 128 | 16 | 10^23 | yes |
+| 100 | −40.3 | −26.7 | −30.3 | 1.42 | 2.05 | 18,822 | 10,000 | 28% | 216 | 38 | 10^47 | yes |
+| 150 | −58.0 | −37.1 | −42.3 | 3.08 | 3.14 | 28,821 | 10,000 | 27% | 297 | 57 | 10^71 | yes |
+| 200 | −72.3 | −42.7 | −48.0 | 5.55 | 4.28 | 38,814 | 10,000 | 25% | 376 | 81 | 10^94 | yes |
+| 250 | −89.7 | −51.3 | −60.0 | 8.35 | 5.15 | 48,821 | 10,000 | 25% | 451 | 97 | 10^118 | yes |
+| 300 | −107.0 | −52.5 | −59.3 | 12.02 | 6.14 | 58,820 | 10,000 | 24% | 529 | 118 | 10^142 | yes |
 
 ![Energy vs length](results/energy_vs_length.png)
 ![Time vs length](results/time_vs_length.png)
@@ -301,6 +302,11 @@ Best folds found for TEST_P00183 (50 residues, black = H, white = P):
 
 ![Beam Search fold](results/fold_beam.png)
 ![SA fold](results/fold_sa.png)
+
+Convergence on the longest protein, TEST_P00357 (n = 300), Beam Search and SA
+with seed 0:
+
+![Convergence](results/convergence.png)
 
 ### Observations
 
@@ -312,21 +318,30 @@ Best folds found for TEST_P00183 (50 residues, black = H, white = P):
 - **SA variability:** the best of 5 seeds is 1.3–8.7 energy units better than
   the mean, so a single SA run is noticeably less reliable.
 - **Time scaling matches the analysis:** for 6× longer sequences, Beam Search
-  takes about 30× longer (≈ n², as O(n²·B) predicts) and SA about 6× longer
+  takes about 29× longer (≈ n², as O(n²·B) predicts) and SA about 5.6× longer
   (linear, as O(I·n) predicts). The two curves cross near n = 150: below it
   Beam Search is faster, above it a single SA run is faster.
 - **Equal-time comparison:** at n = 300, the 5 SA runs together take about
-  30 s, almost 3× Beam Search's 10.9 s, and still reach only −59.3 against
+  31 s, about 2.5× Beam Search's 12.0 s, and still reach only −59.3 against
   −107.0. More SA time did not close the gap.
 - **Memory** grows roughly linearly with n for both, as predicted (a fixed
   interpreter overhead makes the small sizes look relatively larger). Beam Search holds
-  up to 3B partial folds at once, so it uses about 4.5–7.5× more memory than SA.
+  up to 3B partial folds at once, so it uses about 4.5–8× more memory than SA.
 - **Why SA falls behind on long chains:** a pivot move rotates the whole tail,
   so on a compact fold it usually causes an overlap. The share of valid moves
   falls from 33% to 24% as n grows, so most of the budget is wasted, and 10,000
   iterations are few for a space of 10^142 folds. Beam Search instead builds a
   compact core from the start, guided by the partial energy and the
   bounding-box tie-break.
+- **Convergence:** SA improves very fast at first (about −20 within the first
+  few hundred candidates) and then slows down as the fold becomes compact and
+  most pivot moves overlap; it ends at −62 after 10,000 candidates. Beam
+  Search improves almost steadily, roughly one contact per 500 candidates,
+  because each level adds one residue, and reaches −115 after
+  58,820 candidates. The two curves measure different things until the end:
+  Beam Search's value is the energy of an incomplete fold (only the residues
+  placed so far), so it only becomes the final energy at the last level. SA
+  converges sooner but to a much worse energy.
 
 ## 11. Limitations and conclusions
 
@@ -341,8 +356,7 @@ Best folds found for TEST_P00183 (50 residues, black = H, white = P):
 - Only 3 proteins per length and one machine; parameters (B = 50, I = 10,000,
   T0, Tf) were chosen once and not tuned.
 - The effect of B and I is analysed theoretically but not measured with a
-  parameter sweep, and SA's convergence curve (energy over iterations) is not
-  recorded.
+  parameter sweep. The convergence curve is plotted for one protein only.
 - SA uses only pivot moves; it has no small local moves (corner or crankshaft
   moves), which work better on compact folds.
 - Beam Search can still prune away the partial fold that leads to the optimum,

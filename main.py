@@ -9,11 +9,11 @@ from beam import beam_search
 from experiments import RESULTS_DIR, run_experiments
 from sa import simulated_annealing
 from shared import EnergyParams, fold_to_moves, is_valid_fold, to_hp
-from shared.visualization import plot_fold
+from shared.visualization import plot_convergence, plot_fold
 
 
 def fold_sequence(args):
-    """Fold one sequence with both algorithms, print the results and save the fold plots."""
+    """Fold one sequence with both algorithms, print the results and save the plots."""
     sequence = to_hp(args.sequence)
     params = EnergyParams(hh=args.hh, hp=args.hp, pp=args.pp)
     print(f"HP sequence: {sequence} (length {len(sequence)})\n")
@@ -43,6 +43,14 @@ def fold_sequence(args):
         fig, _ = plot_fold(sequence, fold, title=f"{algorithm}: E = {energy:g}")
         fig.savefig(path, dpi=150, bbox_inches="tight")
         print(f"  plot:        {path}\n")
+
+    path = RESULTS_DIR / "custom_convergence.png"
+    fig, _ = plot_convergence({
+        "Beam Search (best partial fold)": runs["Beam Search"][1]["history"],
+        "SA": runs["SA"][1]["history"],
+    }, title=f"Convergence (n = {len(sequence)})")
+    fig.savefig(path, dpi=150)
+    print(f"Convergence plot: {path}")
 
 
 def main():
