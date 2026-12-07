@@ -18,5 +18,17 @@ def plot_fold(sequence, positions, *, title="HP lattice fold"):
 
     ax.set_aspect("equal")
     ax.set(xlabel="x", ylabel="y", title=title)
+    ax.legend(loc="upper left", bbox_to_anchor=(1.02, 1))  # outside, so no residue is hidden
+    return fig, ax
+
+
+def plot_by_length(lengths, series, *, ylabel, title):
+    """Line chart with one line per algorithm; `series` maps label -> y values."""
+    fig, ax = plt.subplots()
+    for label, values in series.items():
+        ax.plot(lengths, values, marker="o", label=label)
+
+    ax.set(xlabel="Sequence length (residues)", ylabel=ylabel, title=title)
+    ax.grid(alpha=0.3)
     ax.legend()
     return fig, ax
