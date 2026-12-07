@@ -1,32 +1,8 @@
-"""Energy function for lattice protein folds.
-
-E(S) = E_interaction + E_collision + E_structure
-
-E_interaction
-    Sum over every topological contact: a pair of residues i, j that are
-    lattice neighbours (Manhattan distance 1) but not chain neighbours
-    (|i - j| > 1). Each contact adds the weight for its residue types:
-    `hh` for H-H, `hp` for H-P / P-H and `pp` for P-P. Negative weights
-    attract, positive weights repel. The standard HP model is hh=-1, hp=pp=0:
-    hydrophobic residues are rewarded for being buried next to each other.
-
-E_collision
-    `collision` times the number of residue pairs that share a lattice cell.
-    Valid folds always have zero collisions. The term lets an algorithm score
-    invalid intermediate structures instead of only rejecting them.
-
-E_structure
-    `compactness` times the radius of gyration, i.e. the RMS distance of the
-    residues from their centre of mass. A positive weight favours compact,
-    globular folds over stretched-out ones.
-
-The objective is to minimise E(S).
-"""
 from collections import defaultdict
 from dataclasses import dataclass
 from math import sqrt
 
-NEIGHBOUR_OFFSETS = ((1, 0), (0, 1))  # half of the 4 directions: count each contact once
+NEIGHBOUR_OFFSETS = ((1, 0), (0, 1))   # right, up: each pair is counted once
 
 
 @dataclass(frozen=True)
@@ -46,8 +22,13 @@ class EnergyParams:
 STANDARD_HP = EnergyParams()
 
 
-def energy_terms(sequence, positions, params=STANDARD_HP):
-    """Return the energy terms of a fold and their total as a dict."""
+def energy(sequence, positions, params=STANDARD_HP, *, breakdown=False):
+    """Return E(S) = E_interaction + E_collision + E_structure for a fold.
+
+    With the default STANDARD_HP params, a valid fold scores -1 per H-H
+    contact; each pair of residues sharing a cell adds `params.collision`.
+    With breakdown=True, return a dict of the three terms and their total.
+    """
     if len(sequence) != len(positions):
         raise ValueError("Sequence and positions must have the same length")
 
@@ -66,30 +47,19 @@ def energy_terms(sequence, positions, params=STANDARD_HP):
     collision = params.collision * overlapping_pairs
 
     structure = 0.0
-    if params.compactness:
+    if params.compactness and positions:
         structure = params.compactness * radius_of_gyration(positions)
 
-    return {
-        "interaction": interaction,
-        "collision": collision,
-        "structure": structure,
-        "total": interaction + collision + structure,
-    }
-
-
-def energy(sequence, positions, params=STANDARD_HP):
-    """Return E(S) for a fold under the given parameters."""
-    return energy_terms(sequence, positions, params)["total"]
-
-
-def hp_energy(sequence, positions):
-    """Return the standard HP energy (-1 per H-H contact) as an int."""
-    return int(energy(sequence, positions, STANDARD_HP))
+    total = interaction + collision + structure
+    if breakdown:
+        return {"interaction": interaction, "collision": collision,
+                "structure": structure, "total": total}
+    return total
 
 
 def radius_of_gyration(positions):
+    """RMS distance of the residues from their centre of mass."""
     n = len(positions)
     cx = sum(x for x, _ in positions) / n
     cy = sum(y for _, y in positions) / n
     return sqrt(sum((x - cx) ** 2 + (y - cy) ** 2 for x, y in positions) / n)
-
