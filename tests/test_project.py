@@ -1,0 +1,138 @@
+"""Correctness tests. Run from the project root: pytest"""
+from itertools import product
+
+import pytest
+
+from beam import beam_search
+from sa import simulated_annealing
+from shared import energy, is_valid_fold, pivot_move, straight_fold, to_hp
+
+SQUARE = [(0, 0), (1, 0), (1, 1), (0, 1)]
+STEPS = ((1, 0), (0, 1), (-1, 0), (0, -1))
+SEQUENCES = ["H", "HP", "HPH", "HPPH", "HPHPPHHPHPPHPHHPPHPH", "PPPPPPPPPP"]
+
+
+def brute_force_best_energy(sequence):
+    """Try every walk of the chain on the grid and return the lowest energy."""
+    best = 0
+    for moves in product(STEPS, repeat=len(sequence) - 1):
+        fold = [(0, 0)]
+        for dx, dy in moves:
+            x, y = fold[-1]
+            fold.append((x + dx, y + dy))
+        if is_valid_fold(sequence, fold):
+            best = min(best, energy(sequence, fold))
+    return best
+
+
+def test_connected_fold_is_valid():
+    """A connected chain with no overlaps is valid."""
+    assert is_valid_fold("HPPH", SQUARE)
+
+
+def test_overlap_is_invalid():
+    """Two residues on the same cell make the fold invalid."""
+    assert not is_valid_fold("HPP", [(0, 0), (1, 0), (0, 0)])
+
+
+def test_gap_or_diagonal_is_invalid():
+    """Consecutive residues must be exactly one grid step apart."""
+    assert not is_valid_fold("HP", [(0, 0), (1, 1)])
+    assert not is_valid_fold("HP", [(0, 0), (2, 0)])
+
+
+def test_length_mismatch_and_empty_are_invalid():
+    """Folds that do not match the sequence length are rejected."""
+    assert not is_valid_fold("HPH", [(0, 0), (1, 0)])
+    assert not is_valid_fold("", [])
+
+
+def test_pivot_move_keeps_chain_connected():
+    """A pivot move rotates the tail and leaves the head in place."""
+    fold = pivot_move(straight_fold("HPHPH"), 2, clockwise=True)
+    assert is_valid_fold("HPHPH", fold)
+    assert fold[:3] == [(0, 0), (1, 0), (2, 0)]
+
+
+def test_one_hh_contact():
+    """A square HPPH fold has one H-H contact, so E = -1."""
+    assert energy("HPPH", SQUARE) == -1
+
+
+def test_consecutive_h_residues_are_not_contacts():
+    """Chain neighbours never count; a square HHHH has only the 0-3 contact."""
+    assert energy("HH", [(0, 0), (1, 0)]) == 0
+    assert energy("HHHH", straight_fold("HHHH")) == 0
+    assert energy("HHHH", SQUARE) == -1
+
+
+def test_only_hh_contacts_count():
+    """Contacts involving a P residue add no energy."""
+    assert energy("PPPP", SQUARE) == 0
+    assert energy("HPPP", SQUARE) == 0
+
+
+def test_two_contacts():
+    """A U-shaped HHPPHH fold has two H-H contacts, so E = -2."""
+    # 0-1-2 along the bottom, 3-4-5 back along the top.
+    # Non-consecutive neighbours: (0, 5) and (1, 4), both H-H.
+    fold = [(0, 0), (1, 0), (2, 0), (2, 1), (1, 1), (0, 1)]
+    assert energy("HHPPHH", fold) == -2
+
+
+def test_overlap_is_penalised():
+    """Overlapping residues add a positive collision penalty."""
+    assert energy("HPH", [(0, 0), (1, 0), (0, 0)]) > 0
+
+
+def test_mapping():
+    """Amino acids map to H or P, ignoring case."""
+    assert to_hp("avkd") == "HHPP"
+
+
+@pytest.mark.parametrize("bad", ["", "AXB"])
+def test_bad_input(bad):
+    """Empty sequences and unknown letters are rejected."""
+    with pytest.raises(ValueError):
+        to_hp(bad)
+
+
+@pytest.mark.parametrize("sequence", SEQUENCES)
+def test_simulated_annealing_returns_valid_folds(sequence):
+    """SA returns a valid fold whose reported energy is correct."""
+    (fold, score), metrics = simulated_annealing(sequence, max_iterations=2_000, seed=0)
+    assert is_valid_fold(sequence, fold)
+    assert score == energy(sequence, fold)
+    assert metrics["candidates"] == metrics["valid"] + metrics["invalid"]
+
+
+def test_simulated_annealing_is_reproducible():
+    """The same seed gives the same SA result."""
+    sequence = "HPHPPHHPHPPHPHHPPHPH"
+    first, _ = simulated_annealing(sequence, max_iterations=1_000, seed=7)
+    second, _ = simulated_annealing(sequence, max_iterations=1_000, seed=7)
+    assert first == second
+
+
+@pytest.mark.parametrize("sequence", SEQUENCES)
+def test_beam_search_returns_valid_folds(sequence):
+    """Beam search returns a valid fold whose reported energy is correct."""
+    (fold, score), _ = beam_search(sequence, beam_width=20)
+    assert is_valid_fold(sequence, fold)
+    assert score == energy(sequence, fold)
+
+
+def test_wide_beam_matches_brute_force():
+    """With no pruning, beam search finds the true optimum."""
+    sequence = "HHPHPHPH"
+    (_, score), metrics = beam_search(sequence, beam_width=10_000)
+    assert metrics["pruned"] == 0
+    assert score == brute_force_best_energy(sequence)
+
+
+def test_bad_parameters_raise():
+    """Invalid algorithm parameters raise ValueError."""
+    with pytest.raises(ValueError):
+        beam_search("HPH", beam_width=0)
+    with pytest.raises(ValueError):
+        simulated_annealing("HPH", max_iterations=0)
