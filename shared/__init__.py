@@ -5,6 +5,7 @@ from .energy import (
     radius_of_gyration,
 )
 from .lattice import (
+    fold_to_moves,
     is_valid_fold,
     manhattan_distance,
     pivot_move,
