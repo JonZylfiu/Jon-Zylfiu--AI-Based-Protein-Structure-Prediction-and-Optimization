@@ -1,0 +1,340 @@
+# Protein Structure Prediction on the 2D HP Lattice
+
+Simulated Annealing and Beam Search for folding protein sequences on a 2D
+square lattice, with an experimental comparison on sequences of 50–300 residues.
+
+## How to run
+
+```bash
+python -m venv .venv
+.venv/bin/pip install -r requirements.txt
+.venv/bin/pytest              # correctness tests
+.venv/bin/python main.py      # experiments: ~7 minutes, writes results/
+```
+
+| Path | Contents |
+|---|---|
+| `shared/encoding.py` | Amino acid → H/P conversion |
+| `shared/lattice.py` | Fold validity, straight fold, pivot move |
+| `shared/energy.py` | Energy function |
+| `shared/metrics.py` | Time, memory and candidate counting decorator |
+| `shared/visualization.py` | Fold plot and comparison charts |
+| `sa/simulated_annealing.py` | Simulated Annealing |
+| `beam/beam_search.py` | Beam Search |
+| `experiments.py`, `main.py` | Experiment runner |
+| `tests/test_project.py` | Correctness tests |
+| `results/` | Generated CSV, summary table and plots |
+| `data/proteinas_test.csv` | Dataset: 4,000 protein sequences, 50–300 residues |
+
+---
+
+## 1. Problem description
+
+A protein is a chain of amino acids that folds into a 3D shape. Predicting that
+shape from the sequence is hard because the number of possible shapes grows
+exponentially with the length of the chain, so exhaustive search is impossible
+even for short proteins. The goal of this project is to search that space
+efficiently and find a low-energy structure for a given sequence, using two
+different algorithms, and to compare them on solution quality and cost.
+
+## 2. HP model and protein representation
+
+We use the **2D Hydrophobic-Polar (HP) lattice model**, a standard simplified
+model of protein folding.
+
+**Sequence.** Each amino acid is reduced to one of two types
+(`shared/encoding.py`):
+
+| Type | Amino acids |
+|---|---|
+| H (hydrophobic) | G A P V L I M F Y W |
+| P (polar) | S T C N Q K H R D E |
+
+Any other letter, or an empty sequence, is rejected with an error.
+
+**Structure.** A fold is a list of `(x, y)` integer coordinates, one per
+residue, in sequence order. Example: `HPPH` folded into a square is
+`[(0, 0), (1, 0), (1, 1), (0, 1)]`.
+
+**Validity** (`is_valid_fold` in `shared/lattice.py`). A fold is valid when:
+
+1. it has one coordinate per residue,
+2. consecutive residues are exactly one grid step apart (Manhattan distance 1),
+   so the chain is connected, and
+3. no two residues occupy the same cell (checked by comparing the number of
+   distinct coordinates with the chain length).
+
+Both algorithms only ever keep valid folds; invalid candidates are counted and
+discarded.
+
+## 3. Energy / fitness function
+
+The energy follows the structure suggested in the assignment
+(`shared/energy.py`):
+
+```
+E(S) = E_interaction + E_collision + E_structure
+```
+
+| Term | Definition | Default weight |
+|---|---|---|
+| E_interaction | Sum over pairs of residues that are lattice neighbours but **not** consecutive in the chain (`|i - j| > 1`). H-H pairs score `hh`, H-P pairs `hp`, P-P pairs `pp`. | hh = −1, hp = 0, pp = 0 |
+| E_collision | `collision` × number of residue pairs sharing a cell | 10 |
+| E_structure | `compactness` × radius of gyration | 0 |
+
+The weights live in the `EnergyParams` dataclass, so they can be changed as an
+input. With the default parameters (`STANDARD_HP`) and a valid fold, the
+collision and structure terms are zero, and the function reduces to the
+standard HP energy:
+
+```
+E = −(number of non-consecutive H-H contacts)
+```
+
+Lower energy is better: a fold with more H residues touching each other has a
+"hydrophobic core", which is what real proteins form in water. Consecutive
+residues are always neighbours, so they are excluded; otherwise every fold
+would get the same free contacts. Each contact is counted once by only looking
+right and up from each residue.
+
+Examples (all in the tests): `HPPH` as a square has E = −1; `HH` has E = 0;
+`HHHH` as a square has E = −1 (only residues 0 and 3 count).
+
+## 4. Simulated Annealing
+
+`sa/simulated_annealing.py`. SA is a local search that sometimes accepts worse
+solutions, so it can escape local optima.
+
+1. **Start** from the straight chain `(0,0), (1,0), …, (n−1,0)` (energy 0).
+2. **Neighbour move (pivot move):** pick a random residue `k` between 1 and
+   n−2 and rotate every residue after it by 90° (clockwise or anticlockwise,
+   chosen at random) around residue `k`. The chain stays connected by
+   construction; it may overlap itself, so the result is checked with
+   `is_valid_fold` and rejected if invalid.
+3. **Acceptance (Metropolis rule):** a valid candidate with energy change Δ is
+   accepted if Δ ≤ 0, otherwise with probability `exp(−Δ / T)`.
+4. **Cooling:** geometric, `T ← α·T`, from `T0 = 2.0` to `Tf = 0.01` over
+   exactly `max_iterations` steps, with `α = (Tf / T0)^(1 / max_iterations)`.
+   So `max_iterations` is the computational budget, and a larger budget means
+   slower cooling.
+5. **Result:** the best fold seen during the whole run.
+
+At T = 2 a move that loses one contact (Δ = +1) is accepted with probability
+e^(−0.5) ≈ 0.61 (exploration); at T = 0.01 it is effectively never accepted
+(exploitation). The run is reproducible: the same `seed` gives the same result.
+
+**Why SA fits this problem:** the energy landscape has many local optima (a
+fold can be stuck with no improving move), and SA's random acceptance of worse
+moves lets it climb out of them. It needs only O(n) memory and works on any
+length.
+
+## 5. Beam Search
+
+`beam/beam_search.py`. Beam Search builds the fold one residue at a time and
+keeps only the best B partial folds at each step.
+
+1. **Start:** residue 0 at `(0, 0)`, residue 1 at `(1, 0)`.
+2. **Expand:** for every partial fold in the beam, try placing the next residue
+   in each of the 4 neighbouring cells of the last residue. A cell that is
+   already occupied is rejected immediately (counted as invalid).
+3. **Evaluate:** score each new partial fold with the energy of the residues
+   placed so far. Ties are broken by the area of the fold's bounding box
+   (smaller = more compact, which leaves more room for future contacts).
+4. **Select:** sort the children and keep the best B (`beam_width`). The rest
+   are counted as `pruned`.
+5. **Repeat** until all n residues are placed and return the best complete
+   fold.
+
+If every fold in the beam were trapped (no free neighbour), the search raises
+an error and asks for a wider beam; this never happened in our experiments.
+
+**Why Beam Search fits this problem:** the fold is naturally built residue by
+residue, and the partial energy is a good guide, since contacts made early are
+never lost. Keeping B candidates instead of one avoids the worst mistakes of a
+greedy search, while the fixed width keeps the cost polynomial. It is
+deterministic, so one run is enough.
+
+## 6. Search-space reduction
+
+**Size of the space.** After the first bond is fixed, each further residue has
+at most 3 directions (it cannot go back onto the previous residue), so there
+are at most 3^(n−2) folds: about 10^23 for n = 50 and 10^142 for n = 300. (The
+number of non-overlapping folds is smaller, roughly 2.64^n, but still far too
+large to enumerate.)
+
+| Technique | Used in | Effect |
+|---|---|---|
+| Reject invalid folds immediately | Both | An overlapping candidate is never scored or expanded, so no work is spent on its descendants. |
+| Fixed beam width B | Beam Search | Only B folds survive each level, so the work per level is bounded by 4B candidates instead of growing ×3 each level. This changes the cost from exponential, O(3^n), to polynomial, O(n²B). |
+| Symmetry breaking | Beam Search | Residue 0 is fixed at the origin (removes translations), the first bond points right (removes the 4 rotations), and the first turn must go up (removes the mirror image). Every fold has 8 equivalent copies under rotation and reflection; we explore only one of them. |
+| No duplicate states | Beam Search | Each child is its parent plus one new cell, and different parents differ, so the beam can never contain the same fold twice. No duplicate check is needed. |
+| Best-so-far, fixed budget | SA | SA visits exactly `max_iterations` candidates, regardless of n. |
+
+**Measured effect** (from the experiments below): at n = 300, Beam Search
+generated 58,820 candidates and pruned about 20,000 valid partial folds, out of
+a space of about 10^142, i.e. it examined a fraction of roughly 10^−137 of the
+space. SA examined 10,000 candidates per run.
+
+**Is pruning safe?** With a beam wider than the whole space, Beam Search is
+exhaustive. The test `test_wide_beam_matches_brute_force` checks that, for an
+8-residue sequence, an unpruned beam finds the same optimum as trying every
+possible walk. So the beam width is the only source of approximation.
+
+## 7. Local improvement
+
+The **pivot move** in SA is the local improvement mechanism: a rotation of part
+of the chain around one residue. It always keeps the chain connected; overlaps
+are detected by `is_valid_fold` and the move is rejected, so the current fold
+is always valid. Improving moves are always accepted, and the best fold is kept,
+so the final structure is never worse than any fold SA visited.
+
+Beam Search does not apply local improvement to its result. Combining the two
+(a hybrid) was deliberately left out of scope.
+
+## 8. Time and space complexity
+
+Notation: n = sequence length, B = beam width, I = SA iterations.
+
+### Beam Search
+
+Per level (one new residue), for each of at most B partial folds:
+
+- build the set of occupied cells: O(n)
+- try 4 directions; each valid child is a copy of the fold: O(n)
+
+That gives at most 3B valid children per level (one direction always points
+back at the previous residue), each scored once by the sort key: energy O(n)
+(each residue looks up 2 neighbours in a hash map) plus bounding box O(n).
+Sorting 3B children costs O(B log B).
+
+- **Time:** n levels × O(B·n + B log B) = **O(n²·B)** (for log B < n).
+- **Space:** the children of one level, 3B folds of n cells: **O(n·B)**.
+- **Candidates generated:** about 4·B·(n−2); for B = 50, n = 300 that is
+  59,600, matching the measured 58,820 (the first levels hold fewer than B
+  folds).
+
+**Effect of B.** Time and memory grow linearly with B. B = 1 is a greedy
+search; B ≥ 3^(n−2) is an exhaustive search. A wider beam keeps more
+alternatives and gets better or equal energy, at proportionally higher cost.
+
+### Simulated Annealing
+
+Per iteration: pivot move O(n), validity check O(n), energy O(n), all three
+linear in n. Everything else is O(1).
+
+- **Time:** **O(I·n)**. It does not depend on the temperatures: cooling
+  changes which moves are accepted, not how much each step costs.
+- **Space:** current, candidate and best fold: **O(n)**.
+
+**Effect of iterations and cooling.** More iterations cost linearly more time
+but let the temperature fall more slowly, giving more time to explore at high T
+and to refine at low T. Cooling too fast makes SA behave like a greedy descent
+that freezes in a local optimum; cooling too slowly wastes the budget accepting
+bad moves.
+
+### Trade-off
+
+Beam Search's cost grows with n² but its quality scales well. SA's cost per run
+is linear in n and fixed by the budget, but with a fixed budget its quality per
+residue drops as n grows. The measurements below confirm both.
+
+## 9. Experimental methodology
+
+- **Data:** the first 3 proteins of each length 50, 100, 150, 200, 250 and 300
+  in `data/proteinas_test.csv` (18 proteins), converted to H/P.
+- **Beam Search:** B = 50, one run per protein (deterministic).
+- **Simulated Annealing:** I = 10,000, T0 = 2.0, Tf = 0.01, 5 runs per protein
+  with seeds 0–4 (SA is random). We report the mean over seeds and the best
+  seed.
+- **Metrics** (`shared/metrics.py`): final energy, wall-clock time
+  (`perf_counter`), peak Python memory (`tracemalloc`), candidates generated
+  (valid and invalid), pruned folds (Beam Search). Every returned fold is
+  checked again with `is_valid_fold`.
+- **Aggregation:** each value in the table is the mean over the 3 proteins of
+  that length.
+- **Environment:** one run on a Mac, Python 3.15. `tracemalloc` slows Python
+  code down noticeably; it is on for both algorithms, so the comparison is
+  fair, but absolute times are higher than without it.
+
+Everything is reproducible with `python main.py`; all raw runs are in
+`results/results.csv` and the table in `results/summary.md`.
+
+## 10. Results and comparison
+
+| Length | Beam E | SA mean E | SA best E | Beam time (s) | SA time (s, one run) | Beam candidates | SA candidates | SA valid moves | Beam memory (KiB) | SA memory (KiB) | Search space | All valid |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| 50 | −16.3 | −12.4 | −13.7 | 0.36 | 1.02 | 8,820 | 10,000 | 33% | 119 | 16 | 10^23 | yes |
+| 100 | −40.3 | −26.7 | −30.3 | 1.29 | 1.95 | 18,822 | 10,000 | 28% | 205 | 36 | 10^47 | yes |
+| 150 | −58.0 | −37.1 | −42.3 | 2.94 | 3.05 | 28,821 | 10,000 | 27% | 282 | 55 | 10^71 | yes |
+| 200 | −72.3 | −42.7 | −48.0 | 5.10 | 4.03 | 38,814 | 10,000 | 25% | 355 | 78 | 10^94 | yes |
+| 250 | −89.7 | −51.3 | −60.0 | 7.96 | 5.10 | 48,821 | 10,000 | 25% | 423 | 94 | 10^118 | yes |
+| 300 | −107.0 | −52.5 | −59.3 | 10.86 | 6.04 | 58,820 | 10,000 | 24% | 499 | 114 | 10^142 | yes |
+
+![Energy vs length](results/energy_vs_length.png)
+![Time vs length](results/time_vs_length.png)
+
+Best folds found for TEST_P00183 (50 residues, black = H, white = P):
+
+![Beam Search fold](results/fold_beam.png)
+![SA fold](results/fold_sa.png)
+
+### Observations
+
+- **Validity:** all 108 returned folds (18 Beam Search, 90 SA) are valid.
+- **Solution quality:** Beam Search reaches the lowest energy at every length,
+  and the gap grows with length: −16.3 vs −13.7 (SA best) at n = 50, −107.0 vs
+  −59.3 at n = 300. Per protein, Beam Search is strictly better than the best
+  of 5 SA runs on 17 of 18 proteins and ties on one (TEST_P00183, both −13).
+- **SA variability:** the best of 5 seeds is 1.3–8.7 energy units better than
+  the mean, so a single SA run is noticeably less reliable.
+- **Time scaling matches the analysis:** for 6× longer sequences, Beam Search
+  takes about 30× longer (≈ n², as O(n²·B) predicts) and SA about 6× longer
+  (linear, as O(I·n) predicts). The two curves cross near n = 150: below it
+  Beam Search is faster, above it a single SA run is faster.
+- **Equal-time comparison:** at n = 300, the 5 SA runs together take about
+  30 s, almost 3× Beam Search's 10.9 s, and still reach only −59.3 against
+  −107.0. More SA time did not close the gap.
+- **Memory** grows roughly linearly with n for both, as predicted (a fixed
+  interpreter overhead makes the small sizes look relatively larger). Beam Search holds
+  up to 3B partial folds at once, so it uses about 4.5–7.5× more memory than SA.
+- **Why SA falls behind on long chains:** a pivot move rotates the whole tail,
+  so on a compact fold it usually causes an overlap. The share of valid moves
+  falls from 33% to 24% as n grows, so most of the budget is wasted, and 10,000
+  iterations are few for a space of 10^142 folds. Beam Search instead builds a
+  compact core from the start, guided by the partial energy and the
+  bounding-box tie-break.
+
+## 11. Limitations and conclusions
+
+### Limitations
+
+- The 2D HP model is a strong simplification: real proteins are 3D, have 20
+  amino acid types and many more interactions. The H/P assignment of some
+  residues (e.g. G, P, C) is debatable.
+- The true optimal energy of the dataset proteins is unknown, so we can compare
+  the algorithms with each other but not measure their distance to the optimum
+  (only checked by brute force for an 8-residue sequence).
+- Only 3 proteins per length and one machine; parameters (B = 50, I = 10,000,
+  T0, Tf) were chosen once and not tuned.
+- The effect of B and I is analysed theoretically but not measured with a
+  parameter sweep, and SA's convergence curve (energy over iterations) is not
+  recorded.
+- SA uses only pivot moves; it has no small local moves (corner or crankshaft
+  moves), which work better on compact folds.
+- Beam Search can still prune away the partial fold that leads to the optimum,
+  since early decisions are never revisited.
+- Times include `tracemalloc` overhead.
+- The program reads its input from the dataset; there is no command-line
+  option for a custom sequence, and optional structural constraints are not
+  supported.
+
+### Conclusions
+
+Both algorithms always produce valid structures and explore only a tiny
+fraction of an exponentially large space. On this problem, **Beam Search gives
+clearly better structures**, especially for long proteins, at a cost that grows
+with n². **Simulated Annealing is cheaper per run and its cost grows only
+linearly**, but with pivot moves and a fixed budget its quality falls behind as
+the protein gets longer, and running it several times does not close the gap.
+For short sequences the two are close; for long sequences, building the fold
+incrementally with a bounded beam is the more effective strategy.
