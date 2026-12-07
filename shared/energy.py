@@ -2,7 +2,7 @@ from collections import defaultdict
 from dataclasses import dataclass
 from math import sqrt
 
-NEIGHBOUR_OFFSETS = ((1, 0), (0, 1))   # right, up: each pair is counted once
+NEIGHBOUR_OFFSETS = ((1, 0), (0, 1))
 
 
 @dataclass(frozen=True)
