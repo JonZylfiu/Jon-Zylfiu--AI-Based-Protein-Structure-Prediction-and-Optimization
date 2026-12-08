@@ -181,7 +181,10 @@ keeps only the best B partial folds at each step.
    fold.
 
 If every fold in the beam were trapped (no free neighbour), the search raises
-an error and asks for a wider beam; this never happened in our experiments.
+an error and asks for a wider beam, rather than return an incomplete fold. This
+never happened in our experiments (B = 50), but it can happen with very narrow
+beams: a random search found a 36-residue sequence that traps a beam of
+width 2 (it is in the tests; width 3 folds it).
 
 **Why Beam Search fits this problem:** the fold is naturally built residue by
 residue, and the partial energy is a useful guide, since contacts made early are
@@ -353,7 +356,8 @@ the other.
 - **Time:** O(n²·B) + K·O(I·n) = **O(n²·B + K·I·n)**.
 - **Space:** **O(n·B)**: the beam phase dominates. The K start folds take
   O(K·n) ≤ O(n·B) and each SA run needs O(n).
-- **Candidates generated:** Beam Search's ≈ 4·B·(n−2) plus exactly K·I.
+- **Candidates generated:** Beam Search's ≈ 4·B·(n−2) plus exactly K·I (K is
+  capped at the number of folds in the final beam).
 
 **Effect of B, K and I.** A larger B gives better starts at O(n²·B) cost; K and
 I set the SA budget linearly. With the settings used (K·I = 10,000), the hybrid
@@ -401,12 +405,12 @@ folds for all 198 runs; only the times change between runs.
 
 | Length | Beam E | SA mean E | SA best E | Hybrid mean E | Hybrid best E | Beam time (s) | SA time (s, one run) | Hybrid time (s, one run) | Beam candidates | SA candidates | Hybrid candidates | SA valid moves | Beam memory (KiB) | SA memory (KiB) | Hybrid memory (KiB) | Search space | All valid |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| 50 | −16.3 | −12.4 | −13.7 | −16.3 | −16.3 | 0.48 | 1.09 | 1.63 | 8,820 | 10,000 | 18,820 | 33% | 115 | 16 | 106 | 10^23 | yes |
-| 100 | −40.3 | −26.7 | −30.3 | −40.5 | −40.7 | 1.35 | 2.06 | 3.64 | 18,822 | 10,000 | 28,822 | 28% | 202 | 38 | 203 | 10^47 | yes |
-| 150 | −58.0 | −37.1 | −42.3 | −58.0 | −58.0 | 3.34 | 3.19 | 6.02 | 28,821 | 10,000 | 38,821 | 27% | 283 | 57 | 287 | 10^71 | yes |
-| 200 | −72.3 | −42.7 | −48.0 | −72.4 | −72.7 | 5.27 | 4.13 | 9.83 | 38,814 | 10,000 | 48,814 | 25% | 372 | 81 | 369 | 10^94 | yes |
-| 250 | −89.7 | −51.3 | −60.0 | −89.7 | −89.7 | 7.99 | 5.08 | 13.38 | 48,821 | 10,000 | 58,821 | 25% | 447 | 97 | 446 | 10^118 | yes |
-| 300 | −107.0 | −52.5 | −59.3 | −107.1 | −107.3 | 11.70 | 6.16 | 18.01 | 58,820 | 10,000 | 68,820 | 24% | 527 | 118 | 524 | 10^142 | yes |
+| 50 | −16.3 | −12.4 | −13.7 | −16.3 | −16.3 | 0.34 | 1.02 | 1.49 | 8,820 | 10,000 | 18,820 | 33% | 116 | 16 | 106 | 10^23 | yes |
+| 100 | −40.3 | −26.7 | −30.3 | −40.5 | −40.7 | 1.29 | 2.00 | 3.43 | 18,822 | 10,000 | 28,822 | 28% | 202 | 38 | 203 | 10^47 | yes |
+| 150 | −58.0 | −37.1 | −42.3 | −58.0 | −58.0 | 3.72 | 3.59 | 6.59 | 28,821 | 10,000 | 38,821 | 27% | 283 | 57 | 287 | 10^71 | yes |
+| 200 | −72.3 | −42.7 | −48.0 | −72.4 | −72.7 | 5.45 | 4.10 | 9.83 | 38,814 | 10,000 | 48,814 | 25% | 372 | 81 | 369 | 10^94 | yes |
+| 250 | −89.7 | −51.3 | −60.0 | −89.7 | −89.7 | 8.37 | 5.14 | 13.69 | 48,821 | 10,000 | 58,821 | 25% | 447 | 97 | 446 | 10^118 | yes |
+| 300 | −107.0 | −52.5 | −59.3 | −107.1 | −107.3 | 11.99 | 6.32 | 18.12 | 58,820 | 10,000 | 68,820 | 24% | 527 | 118 | 524 | 10^142 | yes |
 
 ![Energy vs length](results/energy_vs_length.png)
 ![Time vs length](results/time_vs_length.png)
@@ -433,19 +437,23 @@ and the hybrid with seed 0:
 - **SA variability:** the best of 5 seeds is 1.3–8.7 energy units better than
   the mean, so a single SA run is noticeably less reliable.
 - **Time scaling matches the analysis:** from n = 100 to n = 300 (3× longer),
-  Beam Search takes 8.7× longer (n² predicts 9×, as O(n²·B) says) and SA 3.0×
+  Beam Search takes 9.3× longer (n² predicts 9×, as O(n²·B) says) and SA 3.2×
   longer (linear, as O(I·n) predicts). The smallest sizes are left out of this
   ratio because fixed overheads dominate them. The two curves cross around
   n = 150: below it Beam Search is faster, above it a single SA run is faster.
 - **Comparable budget:** at n = 300, the 5 SA runs together evaluate 50,000
-  candidates, close to Beam Search's 58,820, and take about 31 s, 2.6× Beam
-  Search's 11.7 s. Their best result is still only −59.3 against −107.0, so
+  candidates, close to Beam Search's 58,820, and take about 32 s, 2.6× Beam
+  Search's 12.0 s. Their best result is still only −59.3 against −107.0, so
   giving SA a similar (or larger) budget did not close the gap.
 - **Memory** grows roughly linearly with n for all three, as predicted (a fixed
   interpreter overhead makes the small sizes look relatively larger). Beam
   Search holds up to 3B partial folds at once, so it uses about 4.5–7× more
-  memory than SA. The hybrid uses the same memory as Beam Search, since its
-  SA phase needs only O(n).
+  memory than SA. The hybrid uses about the same memory as Beam Search, since
+  its SA phase needs only O(n). Small differences (e.g. 106 vs 116 KiB at
+  n = 50) are measurement noise: the first run of each algorithm on a protein
+  includes 10–50 KiB of one-time Python allocations (three identical Beam
+  Search runs in a row measured 182, 111 and 111 KiB), and Beam Search always
+  runs first.
 - **Why SA falls behind on long chains:** a pivot move rotates the whole tail,
   so on a compact fold it usually causes an overlap. The share of valid moves
   falls from 33% to 24% as n grows, so most of the budget is wasted, and 10,000
@@ -480,7 +488,7 @@ and the hybrid with seed 0:
   n = 300). Almost all of that comes from the Beam Search starting point, not
   from the SA phase.
 - **Cost:** one hybrid run takes about one Beam Search run plus one SA run
-  (18.0 s against 11.7 + 6.2 s at n = 300), so it is 1.5× (n = 300) to 3.4×
+  (18.1 s against 12.0 + 6.3 s at n = 300), so it is 1.5× (n = 300) to 4.4×
   (n = 50) slower than Beam Search alone, for a gain of at most one contact on
   a few proteins.
 - **Why the SA phase rarely helps:** the Beam Search folds are already
@@ -515,7 +523,9 @@ and the hybrid with seed 0:
 - Beam Search can still prune away the partial fold that leads to the optimum,
   since early decisions are never revisited and the partial energy cannot
   see contacts that will only form later (§5).
-- Times include `tracemalloc` overhead.
+- Times include `tracemalloc` overhead, and peak memory includes one-time
+  allocations on the first run of each algorithm per protein (10–50 KiB), which
+  matters only for the smallest sizes.
 - Optional structural constraints (e.g. fixed positions) are not supported.
 
 ### Conclusions
@@ -531,6 +541,6 @@ incrementally with a bounded beam is the more effective strategy.
 
 **The hybrid is never worse than Beam Search and is much better than plain SA,
 but it adds little to Beam Search:** one extra contact on 3 of 18 proteins, at
-1.5–3.4× the time. Its strength comes from the Beam Search phase. With pivot
+1.5–4.4× the time. Its strength comes from the Beam Search phase. With pivot
 moves as the only neighbourhood, SA cannot do much to an already compact fold,
 so on this problem the extra SA cost is hard to justify.
