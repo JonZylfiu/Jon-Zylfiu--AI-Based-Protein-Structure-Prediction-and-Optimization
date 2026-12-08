@@ -33,6 +33,9 @@ coordinates. It also saves plots to `results/custom_fold_beam.png`,
 `results/custom_fold_sa.png` and `results/custom_convergence.png`. Invalid letters or parameters give a short error
 message.
 
+The input is amino acid letters, not H/P letters: `H` is histidine, which is
+polar, so `--sequence HHPP` becomes `PPHH` (P is proline, which is hydrophobic).
+
 | Path | Contents |
 |---|---|
 | `shared/encoding.py` | Amino acid → H/P conversion |
@@ -171,10 +174,16 @@ If every fold in the beam were trapped (no free neighbour), the search raises
 an error and asks for a wider beam; this never happened in our experiments.
 
 **Why Beam Search fits this problem:** the fold is naturally built residue by
-residue, and the partial energy is a good guide, since contacts made early are
+residue, and the partial energy is a useful guide, since contacts made early are
 never lost. Keeping B candidates instead of one avoids the worst mistakes of a
 greedy search, while the fixed width keeps the cost polynomial. It is
 deterministic, so one run is enough.
+
+**Weakness of the heuristic:** the partial energy is short-sighted. It only
+counts contacts that already exist, so it cannot see that a slightly worse
+prefix may leave H residues free to form more contacts later. Such a prefix can
+be pruned, and the optimum lost with it. The bounding-box tie-break (prefer
+compact folds) reduces this but does not remove it; a wider beam does.
 
 ## 6. Search-space reduction
 
@@ -321,9 +330,10 @@ with seed 0:
   takes about 29× longer (≈ n², as O(n²·B) predicts) and SA about 5.6× longer
   (linear, as O(I·n) predicts). The two curves cross near n = 150: below it
   Beam Search is faster, above it a single SA run is faster.
-- **Equal-time comparison:** at n = 300, the 5 SA runs together take about
-  31 s, about 2.5× Beam Search's 12.0 s, and still reach only −59.3 against
-  −107.0. More SA time did not close the gap.
+- **Comparable budget:** at n = 300, the 5 SA runs together evaluate 50,000
+  candidates, close to Beam Search's 58,820, and take about 31 s, 2.5× Beam
+  Search's 12.0 s. Their best result is still only −59.3 against −107.0, so
+  giving SA a similar (or larger) budget did not close the gap.
 - **Memory** grows roughly linearly with n for both, as predicted (a fixed
   interpreter overhead makes the small sizes look relatively larger). Beam Search holds
   up to 3B partial folds at once, so it uses about 4.5–8× more memory than SA.
@@ -360,7 +370,8 @@ with seed 0:
 - SA uses only pivot moves; it has no small local moves (corner or crankshaft
   moves), which work better on compact folds.
 - Beam Search can still prune away the partial fold that leads to the optimum,
-  since early decisions are never revisited.
+  since early decisions are never revisited and the partial energy cannot
+  see contacts that will only form later (§5).
 - Times include `tracemalloc` overhead.
 - Optional structural constraints (e.g. fixed positions) are not supported.
 

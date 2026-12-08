@@ -21,7 +21,7 @@ def beam_search(sequence, beam_width=100, params=STANDARD_HP, *, counters):
     the first turn must go up (removes rotations/reflections); occupied cells
     are never entered; at most `beam_width` folds survive each level.
 
-    Complexity: O(n^2 * k) time, O(n * k) memory for n residues, beam width k.
+    Complexity: O(n^2 * B) time, O(n * B) memory for n residues, beam width B.
     `pruned` counts valid partial folds dropped because they fell outside the beam.
     `history` lists (candidates explored, energy of the best partial fold) per level.
     """

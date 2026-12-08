@@ -68,7 +68,7 @@ def main():
     if args.sequence:
         try:
             fold_sequence(args)
-        except ValueError as error:
+        except (ValueError, RuntimeError) as error:
             parser.error(str(error))
     else:
         run_experiments()
