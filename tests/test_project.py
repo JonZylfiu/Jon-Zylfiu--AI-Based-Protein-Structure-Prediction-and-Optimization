@@ -136,6 +136,18 @@ def test_wide_beam_matches_brute_force():
     assert score == brute_force_best_energy(sequence)
 
 
+def test_trapped_beam_raises():
+    """If every partial fold in a narrow beam is trapped, Beam Search fails clearly
+    instead of returning an incomplete fold; a wider beam folds the same sequence."""
+    sequence = "PPPPHPHHHPPHPHPHPPHHPHPPHPPPPPHPHHPH"
+    with pytest.raises(RuntimeError):
+        beam_search(sequence, beam_width=2)
+    with pytest.raises(RuntimeError):
+        hybrid_search(sequence, beam_width=2)
+    (fold, _), _ = beam_search(sequence, beam_width=3)
+    assert is_valid_fold(sequence, fold)
+
+
 def test_bad_parameters_raise():
     """Invalid algorithm parameters raise ValueError."""
     with pytest.raises(ValueError):
