@@ -10,7 +10,7 @@ an experimental comparison on sequences of 50–300 residues.
 python -m venv .venv
 .venv/bin/pip install -r requirements.txt
 .venv/bin/pytest              # correctness tests
-.venv/bin/python main.py      # experiments: ~7 minutes, writes results/
+.venv/bin/python main.py      # experiments: ~20 minutes, writes results/
 ```
 
 To fold your own sequence with all three algorithms:
@@ -24,17 +24,20 @@ To fold your own sequence with all three algorithms:
 | `--sequence` | Amino acid sequence (one-letter codes); its length is the protein length | none: run the experiments |
 | `--beam-width` | Beam Search width B (its computational budget) | 50 |
 | `--sa-iterations` | SA iteration budget | 10000 |
+| `--sa-starts` | Hybrid: number of SA runs K, one from each of the K best Beam Search folds | 5 |
+| `--hybrid-sa-iterations` | Hybrid: SA iterations I per run | 2000 |
 | `--seed` | Random seed for SA and the hybrid | 0 |
 | `--hh`, `--hp`, `--pp` | Contact energies for H-H, H-P and P-P pairs | −1, 0, 0 |
 
 For each algorithm it prints the energy, whether the fold is valid, the
-candidates explored (valid and invalid), pruned folds (Beam Search), time, peak
+candidates explored (valid and invalid), pruned folds (Beam Search and the
+hybrid), SA runs and iterations used (hybrid), time, peak
 memory, and the fold both as moves (`R`, `U`, `L`, `D` per bond) and as
 coordinates. It also saves plots to `results/custom_fold_beam.png`,
 `results/custom_fold_sa.png`, `results/custom_fold_hybrid.png` and
 `results/custom_convergence.png`. Invalid letters or parameters give a short
-error message. The hybrid uses `--beam-width` and `--seed`, with 5 starts and
-2,000 SA iterations per start, as in the experiments.
+error message. The hybrid uses `--beam-width`, `--sa-starts`,
+`--hybrid-sa-iterations` and `--seed`.
 
 The input is amino acid letters, not H/P letters: `H` is histidine, which is
 polar, so `--sequence HHPP` becomes `PPHH` (P is proline, which is hydrophobic).
@@ -64,7 +67,8 @@ shape from the sequence is hard because the number of possible shapes grows
 exponentially with the length of the chain, so exhaustive search is impossible
 even for short proteins. The goal of this project is to search that space
 efficiently and find a low-energy structure for a given sequence, using two
-different algorithms, and to compare them on solution quality and cost.
+different algorithms and a hybrid of them, and to compare all three on solution
+quality and cost.
 
 ## 2. HP model and protein representation
 
@@ -93,7 +97,7 @@ residue, in sequence order. Example: `HPPH` folded into a square is
 3. no two residues occupy the same cell (checked by comparing the number of
    distinct coordinates with the chain length).
 
-Both algorithms only ever keep valid folds; invalid candidates are counted and
+All three algorithms only ever keep valid folds; invalid candidates are counted and
 discarded.
 
 ## 3. Energy / fitness function
@@ -196,17 +200,30 @@ compact folds) reduces this but does not remove it; a wider beam does.
 `hybrid/hybrid_search.py`. The hybrid runs the two existing algorithms one
 after the other; it adds no new search logic.
 
+```python
+hybrid_search(sequence, beam_width=50, num_sa_starts=5, sa_iterations=2_000, seed=None)
+```
+
 1. **Phase 1, Beam Search** (`beam_search`, unchanged): builds complete folds
-   with width B. Besides returning its best fold, it keeps its last beam
-   (`final_beam`): up to B complete, valid folds, best first.
-2. **Phase 2, SA** (`simulated_annealing`, unchanged except for the optional
-   `start` fold): from each of the best K folds of that beam, run SA for I
+   with width B (`beam_width`). Besides returning its best fold, it keeps its
+   last beam (`final_beam`): up to B complete, valid folds, best first.
+2. **Phase 2, selection:** the best K (`num_sa_starts`) folds of that beam are
+   the SA starting points. If the beam holds fewer than K folds (very short
+   sequences, or B < K), SA runs once per fold, so K never exceeds the folds
+   available. SA is not run on every fold Beam Search generated: only on these.
+3. **Phase 3, SA** (`simulated_annealing`, unchanged except for the optional
+   `start` fold): from each selected fold, run SA for I (`sa_iterations`)
    iterations with the same pivot moves, Metropolis rule and cooling as plain
    SA. Each run gets its own seed, drawn from the hybrid's seed, so the whole
    hybrid is reproducible.
-3. **Result:** the best fold over all K runs. Each SA run keeps the best fold
-   it visits, including its start, so the hybrid is never worse than Beam
-   Search with the same B (checked by a test).
+4. **Result:** the best fold over all SA runs, tracked across runs (a test
+   checks a case where the third of four runs is the best). Each SA run keeps
+   the best fold it visits, including its start, so the hybrid is never worse
+   than Beam Search with the same B (also tested).
+
+The hybrid reports `sa_runs` (number of SA runs) and `sa_iterations` (SA
+iterations actually used), and they are saved in `results/results.csv` for
+every run (1 and 10,000 for plain SA, 0 for Beam Search).
 
 Both phases are called without their timing decorator (`__wrapped__`), so the
 hybrid is timed and measured once as a whole and both phases add to the same
@@ -222,14 +239,30 @@ that.
 
 **Why it might not.** On a compact fold most pivot moves cause an overlap, and
 a pivot move rotates the whole tail, which is a large change for a compact
-fold. The K starts come from the same final beam and often share most of their
-moves, so they are not very different from each other.
+fold.
 
-**Budget.** In the experiments B = 50 (the same as Beam Search), K = 5 and
-I = 2,000, so phase 2 uses 10,000 SA iterations, the same as one plain SA run.
-One hybrid run therefore costs about one Beam Search run plus one SA run. The
-SA temperatures are the same as plain SA (T0 = 2.0, Tf = 0.01); they were not
-tuned for the hybrid.
+**Budget.** Every SA run stops after exactly I iterations, so the SA phase
+costs K·I iterations, about K·I·n operations, on top of one Beam Search run.
+Doubling K or I doubles the SA phase's time. In the experiments B = 50 (the
+same as Beam Search), K = 5 and I = 2,000, so the SA phase uses 10,000
+iterations, the same as one plain SA run. One hybrid run therefore costs about
+one Beam Search run plus one SA run. The SA temperatures are the same as plain
+SA (T0 = 2.0, Tf = 0.01); they were not tuned for the hybrid.
+
+**Diversity of the starting folds.** The folds in the final beam can never be
+duplicates or rotated/mirrored copies of each other (§7), but they can be
+almost identical. We measured this: for n ≥ 100, all 50 folds of the final beam
+share their first moves (at n = 300, the first 282 of 299), and the 5 best
+differ from the best fold in only a few moves (1–6 at n = 300, at most 19 in
+the n ≥ 100 proteins we checked). We tried a simple diversity rule:
+after the best fold, pick each next start as the beam fold whose moves differ
+most from the starts already picked. Over all 18 proteins × 3 seeds it
+improved Beam Search's energy by 1 contact in total, against 3 for simply
+taking the 5 best: no measurable benefit. The final beam simply contains no
+very different folds to choose from (at most 3–20 differing moves for
+n ≥ 100, with one exception), and making the beam itself more diverse would
+mean changing Beam Search. So the hybrid keeps the simpler rule (the K best
+folds).
 
 ## 7. Search-space reduction
 
@@ -251,7 +284,8 @@ large to enumerate.)
 **Measured effect** (from the experiments below): at n = 300, Beam Search
 generated 58,820 candidates and pruned about 20,000 valid partial folds, out of
 a space of about 10^142, i.e. it examined a fraction of roughly 10^−137 of the
-space. SA examined 10,000 candidates per run.
+space. SA examined 10,000 candidates per run, and the hybrid 68,820 (Beam
+Search's 58,820 plus 10,000 in its SA phase).
 
 **Is pruning safe?** With a beam wider than the whole space, Beam Search is
 exhaustive. The test `test_wide_beam_matches_brute_force` checks that, for an
@@ -329,7 +363,9 @@ costs about one Beam Search run plus one SA run.
 
 Beam Search's cost grows with n² but its quality scales well. SA's cost per run
 is linear in n and fixed by the budget, but with a fixed budget its quality per
-residue drops as n grows. The measurements below confirm both.
+residue drops as n grows. The hybrid pays for both: its cost is Beam Search's
+plus K SA runs, and it can only be as good as or better than Beam Search. The
+measurements below confirm all three.
 
 ## 10. Experimental methodology
 
@@ -356,19 +392,21 @@ residue drops as n grows. The measurements below confirm both.
 
 Everything is reproducible with `python main.py`. All 198 runs are in
 `results/results.csv`, one row each, including the predicted structure in the
-`fold` column (one move letter per bond, starting at `(0, 0)`). The table is in
-`results/summary.md`.
+`fold` column (one move letter per bond, starting at `(0, 0)`) and the SA
+budget used (`sa_runs`, `sa_iterations`). The table is in `results/summary.md`.
+Running the experiments twice gave identical energies, candidate counts and
+folds for all 198 runs; only the times change between runs.
 
 ## 11. Results and comparison
 
-| Length | Beam E | SA mean E | SA best E | Beam time (s) | SA time (s, one run) | Beam candidates | SA candidates | SA valid moves | Beam memory (KiB) | SA memory (KiB) | Search space | All valid |
-|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| 50 | −16.3 | −12.4 | −13.7 | 0.41 | 1.10 | 8,820 | 10,000 | 33% | 128 | 16 | 10^23 | yes |
-| 100 | −40.3 | −26.7 | −30.3 | 1.42 | 2.05 | 18,822 | 10,000 | 28% | 216 | 38 | 10^47 | yes |
-| 150 | −58.0 | −37.1 | −42.3 | 3.08 | 3.14 | 28,821 | 10,000 | 27% | 297 | 57 | 10^71 | yes |
-| 200 | −72.3 | −42.7 | −48.0 | 5.55 | 4.28 | 38,814 | 10,000 | 25% | 376 | 81 | 10^94 | yes |
-| 250 | −89.7 | −51.3 | −60.0 | 8.35 | 5.15 | 48,821 | 10,000 | 25% | 451 | 97 | 10^118 | yes |
-| 300 | −107.0 | −52.5 | −59.3 | 12.02 | 6.14 | 58,820 | 10,000 | 24% | 529 | 118 | 10^142 | yes |
+| Length | Beam E | SA mean E | SA best E | Hybrid mean E | Hybrid best E | Beam time (s) | SA time (s, one run) | Hybrid time (s, one run) | Beam candidates | SA candidates | Hybrid candidates | SA valid moves | Beam memory (KiB) | SA memory (KiB) | Hybrid memory (KiB) | Search space | All valid |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| 50 | −16.3 | −12.4 | −13.7 | −16.3 | −16.3 | 0.48 | 1.09 | 1.63 | 8,820 | 10,000 | 18,820 | 33% | 115 | 16 | 106 | 10^23 | yes |
+| 100 | −40.3 | −26.7 | −30.3 | −40.5 | −40.7 | 1.35 | 2.06 | 3.64 | 18,822 | 10,000 | 28,822 | 28% | 202 | 38 | 203 | 10^47 | yes |
+| 150 | −58.0 | −37.1 | −42.3 | −58.0 | −58.0 | 3.34 | 3.19 | 6.02 | 28,821 | 10,000 | 38,821 | 27% | 283 | 57 | 287 | 10^71 | yes |
+| 200 | −72.3 | −42.7 | −48.0 | −72.4 | −72.7 | 5.27 | 4.13 | 9.83 | 38,814 | 10,000 | 48,814 | 25% | 372 | 81 | 369 | 10^94 | yes |
+| 250 | −89.7 | −51.3 | −60.0 | −89.7 | −89.7 | 7.99 | 5.08 | 13.38 | 48,821 | 10,000 | 58,821 | 25% | 447 | 97 | 446 | 10^118 | yes |
+| 300 | −107.0 | −52.5 | −59.3 | −107.1 | −107.3 | 11.70 | 6.16 | 18.01 | 58,820 | 10,000 | 68,820 | 24% | 527 | 118 | 524 | 10^142 | yes |
 
 ![Energy vs length](results/energy_vs_length.png)
 ![Time vs length](results/time_vs_length.png)
@@ -377,32 +415,37 @@ Best folds found for TEST_P00183 (50 residues, black = H, white = P):
 
 ![Beam Search fold](results/fold_beam.png)
 ![SA fold](results/fold_sa.png)
+![Hybrid fold](results/fold_hybrid.png)
 
-Convergence on the longest protein, TEST_P00357 (n = 300), Beam Search and SA
-with seed 0:
+Convergence on the longest protein, TEST_P00357 (n = 300), Beam Search, and SA
+and the hybrid with seed 0:
 
 ![Convergence](results/convergence.png)
 
 ### Observations
 
-- **Validity:** all 108 returned folds (18 Beam Search, 90 SA) are valid.
+- **Validity:** all 198 returned folds (18 Beam Search, 90 SA, 90 hybrid) are
+  valid.
 - **Solution quality:** Beam Search reaches the lowest energy at every length,
   and the gap grows with length: −16.3 vs −13.7 (SA best) at n = 50, −107.0 vs
   −59.3 at n = 300. Per protein, Beam Search is strictly better than the best
   of 5 SA runs on 17 of 18 proteins and ties on one (TEST_P00183, both −13).
 - **SA variability:** the best of 5 seeds is 1.3–8.7 energy units better than
   the mean, so a single SA run is noticeably less reliable.
-- **Time scaling matches the analysis:** for 6× longer sequences, Beam Search
-  takes about 29× longer (≈ n², as O(n²·B) predicts) and SA about 5.6× longer
-  (linear, as O(I·n) predicts). The two curves cross near n = 150: below it
-  Beam Search is faster, above it a single SA run is faster.
+- **Time scaling matches the analysis:** from n = 100 to n = 300 (3× longer),
+  Beam Search takes 8.7× longer (n² predicts 9×, as O(n²·B) says) and SA 3.0×
+  longer (linear, as O(I·n) predicts). The smallest sizes are left out of this
+  ratio because fixed overheads dominate them. The two curves cross around
+  n = 150: below it Beam Search is faster, above it a single SA run is faster.
 - **Comparable budget:** at n = 300, the 5 SA runs together evaluate 50,000
-  candidates, close to Beam Search's 58,820, and take about 31 s, 2.5× Beam
-  Search's 12.0 s. Their best result is still only −59.3 against −107.0, so
+  candidates, close to Beam Search's 58,820, and take about 31 s, 2.6× Beam
+  Search's 11.7 s. Their best result is still only −59.3 against −107.0, so
   giving SA a similar (or larger) budget did not close the gap.
-- **Memory** grows roughly linearly with n for both, as predicted (a fixed
-  interpreter overhead makes the small sizes look relatively larger). Beam Search holds
-  up to 3B partial folds at once, so it uses about 4.5–8× more memory than SA.
+- **Memory** grows roughly linearly with n for all three, as predicted (a fixed
+  interpreter overhead makes the small sizes look relatively larger). Beam
+  Search holds up to 3B partial folds at once, so it uses about 4.5–7× more
+  memory than SA. The hybrid uses the same memory as Beam Search, since its
+  SA phase needs only O(n).
 - **Why SA falls behind on long chains:** a pivot move rotates the whole tail,
   so on a compact fold it usually causes an overlap. The share of valid moves
   falls from 33% to 24% as n grows, so most of the budget is wasted, and 10,000
@@ -417,7 +460,36 @@ with seed 0:
   58,820 candidates. The two curves measure different things until the end:
   Beam Search's value is the energy of an incomplete fold (only the residues
   placed so far), so it only becomes the final energy at the last level. SA
-  converges sooner but to a much worse energy.
+  converges sooner but to a much worse energy. The hybrid's curve is Beam
+  Search's curve up to 58,820 candidates, then its SA phase adds 10,000
+  candidates; with seed 0 it finds no better fold, so the curve stays flat at
+  −115 (the Beam Search line is hidden under it).
+
+### Hybrid
+
+- **Quality:** the hybrid is never worse than Beam Search, by construction,
+  and in the experiments it is almost never better. The best of its 5 seeds
+  beats Beam Search on 3 of 18 proteins (TEST_P00426, TEST_P00950 and
+  TEST_P00357), each time by one contact (−1); on the other 15 it equals it.
+  Over all 90 hybrid runs, 5 improve on Beam Search. The mean over proteins
+  changes by at most 0.4 (e.g. −107.0 → −107.3 for the best seed at n = 300),
+  which is why the hybrid's line lies on top of Beam Search's in the energy
+  plot.
+- **Compared with plain SA:** with the same SA budget (10,000 iterations), the
+  hybrid is far better than SA at every length (−107.1 against −52.5 mean at
+  n = 300). Almost all of that comes from the Beam Search starting point, not
+  from the SA phase.
+- **Cost:** one hybrid run takes about one Beam Search run plus one SA run
+  (18.0 s against 11.7 + 6.2 s at n = 300), so it is 1.5× (n = 300) to 3.4×
+  (n = 50) slower than Beam Search alone, for a gain of at most one contact on
+  a few proteins.
+- **Why the SA phase rarely helps:** the Beam Search folds are already
+  compact, and on a compact fold most pivot moves overlap. In the hybrid's SA
+  phase only 34% (n = 50) to 19% (n = 300) of the moves are valid, fewer than
+  in plain SA (33% to 24%), which starts from a straight chain. The valid moves
+  that remain rotate a whole tail, so they usually break more contacts than
+  they make, and the 5 starts come from the same beam and are similar to each
+  other.
 
 ## 12. Limitations and conclusions
 
@@ -435,6 +507,11 @@ with seed 0:
   parameter sweep. The convergence curve is plotted for one protein only.
 - SA uses only pivot moves; it has no small local moves (corner or crankshaft
   moves), which work better on compact folds.
+- The hybrid was run with one setting only (K = 5, I = 2,000, the same
+  temperatures as plain SA) in the main experiments. A different split of the
+  SA budget or a lower starting temperature might do better; this was not
+  measured. Picking more varied starts from the final beam was tried and did
+  not help (§6), because the final beam itself has little variety.
 - Beam Search can still prune away the partial fold that leads to the optimum,
   since early decisions are never revisited and the partial energy cannot
   see contacts that will only form later (§5).
@@ -443,7 +520,7 @@ with seed 0:
 
 ### Conclusions
 
-Both algorithms always produce valid structures and explore only a tiny
+All three algorithms always produce valid structures and explore only a tiny
 fraction of an exponentially large space. On this problem, **Beam Search gives
 clearly better structures**, especially for long proteins, at a cost that grows
 with n². **Simulated Annealing is cheaper per run and its cost grows only
@@ -451,3 +528,9 @@ linearly**, but with pivot moves and a fixed budget its quality falls behind as
 the protein gets longer, and running it several times does not close the gap.
 For short sequences the two are close; for long sequences, building the fold
 incrementally with a bounded beam is the more effective strategy.
+
+**The hybrid is never worse than Beam Search and is much better than plain SA,
+but it adds little to Beam Search:** one extra contact on 3 of 18 proteins, at
+1.5–3.4× the time. Its strength comes from the Beam Search phase. With pivot
+moves as the only neighbourhood, SA cannot do much to an already compact fold,
+so on this problem the extra SA cost is hard to justify.

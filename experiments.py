@@ -25,8 +25,8 @@ PROTEINS_PER_LENGTH = 3
 SA_SEEDS = range(5)
 SA_ITERATIONS = 10_000
 BEAM_WIDTH = 50
-HYBRID_STARTS = 5
-HYBRID_ITERATIONS = 2_000
+HYBRID_SA_STARTS = 5
+HYBRID_SA_ITERATIONS = 2_000
 
 
 def pick_proteins():
@@ -58,8 +58,8 @@ def run_all(proteins):
         jobs += [("SA", seed, lambda seed=seed: simulated_annealing(
                      sequence, max_iterations=SA_ITERATIONS, seed=seed)) for seed in SA_SEEDS]
         jobs += [("Hybrid", seed, lambda seed=seed: hybrid_search(
-                     sequence, beam_width=BEAM_WIDTH, num_starts=HYBRID_STARTS,
-                     max_iterations=HYBRID_ITERATIONS, seed=seed)) for seed in SA_SEEDS]
+                     sequence, beam_width=BEAM_WIDTH, num_sa_starts=HYBRID_SA_STARTS,
+                     sa_iterations=HYBRID_SA_ITERATIONS, seed=seed)) for seed in SA_SEEDS]
 
         for algorithm, seed, job in jobs:
             (fold, energy), metrics = job()
@@ -77,6 +77,9 @@ def run_all(proteins):
                 "valid_candidates": metrics["valid"],
                 "invalid_candidates": metrics["invalid"],
                 "pruned": metrics.get("pruned", ""),
+                "sa_runs": 1 if algorithm == "SA" else metrics.get("sa_runs", 0),
+                "sa_iterations": (metrics["candidates"] if algorithm == "SA"
+                                  else metrics.get("sa_iterations", 0)),
                 "log10_search_space": round(log10_search_space(n), 1),
                 "time_s": round(metrics["elapsed_seconds"], 3),
                 "peak_memory_kib": round(metrics["peak_memory_kib"], 1),
@@ -128,8 +131,8 @@ def write_csv(runs):
 def write_summary(summary):
     lines = [
         f"Settings: {PROTEINS_PER_LENGTH} proteins per length, beam width {BEAM_WIDTH}, "
-        f"SA {SA_ITERATIONS} iterations x {len(SA_SEEDS)} seeds, hybrid {HYBRID_STARTS} starts "
-        f"x {HYBRID_ITERATIONS} SA iterations x {len(SA_SEEDS)} seeds. Values are means over proteins.",
+        f"SA {SA_ITERATIONS} iterations x {len(SA_SEEDS)} seeds, hybrid {HYBRID_SA_STARTS} SA starts "
+        f"x {HYBRID_SA_ITERATIONS} SA iterations x {len(SA_SEEDS)} seeds. Values are means over proteins.",
         "",
         "| Length | Beam E | SA mean E | SA best E | Hybrid mean E | Hybrid best E "
         "| Beam time (s) | SA time (s) | Hybrid time (s) "

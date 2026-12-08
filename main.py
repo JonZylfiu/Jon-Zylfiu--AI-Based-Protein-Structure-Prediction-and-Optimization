@@ -6,7 +6,7 @@ python main.py --sequence ACDEFGHIKLM   fold one amino acid sequence with all th
 import argparse
 
 from beam import beam_search
-from experiments import HYBRID_ITERATIONS, HYBRID_STARTS, RESULTS_DIR, run_experiments
+from experiments import HYBRID_SA_ITERATIONS, HYBRID_SA_STARTS, RESULTS_DIR, run_experiments
 from hybrid import hybrid_search
 from sa import simulated_annealing
 from shared import EnergyParams, fold_to_moves, is_valid_fold, to_hp
@@ -23,8 +23,10 @@ def fold_sequence(args):
         "Beam Search": beam_search(sequence, beam_width=args.beam_width, params=params),
         "SA": simulated_annealing(sequence, max_iterations=args.sa_iterations,
                                   seed=args.seed, params=params),
-        "Hybrid": hybrid_search(sequence, beam_width=args.beam_width, num_starts=HYBRID_STARTS,
-                                max_iterations=HYBRID_ITERATIONS, seed=args.seed, params=params),
+        "Hybrid": hybrid_search(sequence, beam_width=args.beam_width,
+                                num_sa_starts=args.sa_starts,
+                                sa_iterations=args.hybrid_sa_iterations,
+                                seed=args.seed, params=params),
     }
 
     RESULTS_DIR.mkdir(exist_ok=True)
@@ -36,6 +38,8 @@ def fold_sequence(args):
               f"({metrics['valid']} valid, {metrics['invalid']} invalid)")
         if "pruned" in metrics:
             print(f"  pruned:      {metrics['pruned']}")
+        if "sa_runs" in metrics:
+            print(f"  SA runs:     {metrics['sa_runs']} ({metrics['sa_iterations']} iterations)")
         print(f"  time:        {metrics['elapsed_seconds']:.3f} s")
         print(f"  peak memory: {metrics['peak_memory_kib']:.1f} KiB")
         print(f"  moves:       {fold_to_moves(fold)}")
@@ -64,6 +68,11 @@ def main():
     parser.add_argument("--beam-width", type=int, default=50, help="Beam Search width B (default 50)")
     parser.add_argument("--sa-iterations", type=int, default=10_000,
                         help="SA iteration budget (default 10000)")
+    parser.add_argument("--sa-starts", type=int, default=HYBRID_SA_STARTS,
+                        help=f"hybrid: SA runs, one per best Beam Search fold "
+                             f"(default {HYBRID_SA_STARTS})")
+    parser.add_argument("--hybrid-sa-iterations", type=int, default=HYBRID_SA_ITERATIONS,
+                        help=f"hybrid: SA iterations per start (default {HYBRID_SA_ITERATIONS})")
     parser.add_argument("--seed", type=int, default=0, help="SA and hybrid random seed (default 0)")
     parser.add_argument("--hh", type=float, default=-1.0, help="H-H contact energy (default -1)")
     parser.add_argument("--hp", type=float, default=0.0, help="H-P contact energy (default 0)")

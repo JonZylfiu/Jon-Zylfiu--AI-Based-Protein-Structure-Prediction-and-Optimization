@@ -1,4 +1,5 @@
 """Correctness tests. Run from the project root: pytest"""
+import random
 from itertools import product
 
 import pytest
@@ -142,7 +143,9 @@ def test_bad_parameters_raise():
     with pytest.raises(ValueError):
         simulated_annealing("HPH", max_iterations=0)
     with pytest.raises(ValueError):
-        hybrid_search("HPH", num_starts=0)
+        hybrid_search("HPH", num_sa_starts=0)
+    with pytest.raises(ValueError):
+        hybrid_search("HPH", sa_iterations=0)
 
 
 def test_simulated_annealing_rejects_invalid_start():
@@ -174,34 +177,66 @@ def test_beam_search_final_beam_is_complete_and_valid():
 @pytest.mark.parametrize("sequence", SEQUENCES)
 def test_hybrid_returns_valid_folds(sequence):
     """The hybrid returns a valid fold whose reported energy is correct."""
-    (fold, score), metrics = hybrid_search(sequence, beam_width=20, max_iterations=500, seed=0)
+    (fold, score), metrics = hybrid_search(sequence, beam_width=20, sa_iterations=500, seed=0)
     assert is_valid_fold(sequence, fold)
     assert score == energy(sequence, fold)
     assert metrics["candidates"] == metrics["valid"] + metrics["invalid"]
 
 
-def test_hybrid_never_worse_than_beam_search():
-    """The global best includes Beam Search's own answer, so the hybrid is never worse."""
+@pytest.mark.parametrize("beam_width, num_sa_starts, sa_iterations", [
+    (2, 1, 100),
+    (50, 1, 200),
+    (10, 5, 300),
+    (3, 10, 100),
+])
+def test_hybrid_budget(beam_width, num_sa_starts, sa_iterations):
+    """The hybrid uses exactly the requested budget and is never worse than Beam Search."""
     sequence = "HPHPPHHPHPPHPHHPPHPH"
-    (_, beam_score), beam_metrics = beam_search(sequence, beam_width=5)
-    (_, score), metrics = hybrid_search(sequence, beam_width=5, num_starts=3,
-                                        max_iterations=500, seed=0)
-    assert score <= beam_score
-    assert metrics["candidates"] == beam_metrics["candidates"] + 3 * 500
+    (_, beam_score), beam_metrics = beam_search(sequence, beam_width=beam_width)
+    (fold, score), metrics = hybrid_search(sequence, beam_width=beam_width,
+                                           num_sa_starts=num_sa_starts,
+                                           sa_iterations=sa_iterations, seed=0)
+    sa_runs = min(num_sa_starts, len(beam_metrics["final_beam"]))
+    assert is_valid_fold(sequence, fold)
+    assert score == energy(sequence, fold) <= beam_score
+    assert metrics["sa_runs"] == sa_runs
+    assert metrics["sa_iterations"] == sa_runs * sa_iterations
+    assert metrics["candidates"] == beam_metrics["candidates"] + sa_runs * sa_iterations
+
+
+def test_hybrid_with_fewer_folds_than_starts():
+    """With fewer complete folds than requested starts, SA runs once per fold."""
+    (fold, score), metrics = hybrid_search("HPH", num_sa_starts=5, sa_iterations=50, seed=0)
+    assert metrics["sa_runs"] == 2
+    assert is_valid_fold("HPH", fold) and score == energy("HPH", fold)
+
+
+def test_hybrid_returns_best_of_all_sa_runs():
+    """The returned energy is the best over all SA runs, not the first or the last one."""
+    sequence = "PPHPPPPPPHHPHHPHPHHPPHPP"
+    (_, score), _ = hybrid_search(sequence, beam_width=4, num_sa_starts=4,
+                                  sa_iterations=300, seed=3)
+    _, beam_metrics = beam_search(sequence, beam_width=4)
+    rng = random.Random(3)
+    run_scores = [simulated_annealing(sequence, max_iterations=300, seed=rng.randrange(2**32),
+                                      start=start)[0][1]
+                  for start in beam_metrics["final_beam"]]
+    assert run_scores == [-3, -3, -5, -3]
+    assert score == min(run_scores)
 
 
 def test_hybrid_is_reproducible():
     """The same seed gives the same hybrid result."""
     sequence = "HPHPPHHPHPPHPHHPPHPH"
-    first, _ = hybrid_search(sequence, beam_width=5, max_iterations=500, seed=7)
-    second, _ = hybrid_search(sequence, beam_width=5, max_iterations=500, seed=7)
+    first, _ = hybrid_search(sequence, beam_width=5, sa_iterations=500, seed=7)
+    second, _ = hybrid_search(sequence, beam_width=5, sa_iterations=500, seed=7)
     assert first == second
 
 
 @pytest.mark.parametrize("algorithm", [
     lambda s: beam_search(s, beam_width=20),
     lambda s: simulated_annealing(s, max_iterations=2_000, seed=0),
-    lambda s: hybrid_search(s, beam_width=20, max_iterations=500, seed=0),
+    lambda s: hybrid_search(s, beam_width=20, sa_iterations=500, seed=0),
 ])
 @pytest.mark.parametrize("sequence", SEQUENCES)
 def test_convergence_history(algorithm, sequence):
