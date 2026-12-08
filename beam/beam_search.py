@@ -10,7 +10,7 @@ def _bounding_box_area(fold):
 
 
 @track_performance
-def beam_search(sequence, beam_width=100, params=STANDARD_HP, *, counters):
+def beam_search(sequence, beam_width=50, params=STANDARD_HP, *, counters):
     """Return the best fold and its energy for an HP-encoded sequence.
 
     Grow the chain one residue at a time; at each step extend every fold in
