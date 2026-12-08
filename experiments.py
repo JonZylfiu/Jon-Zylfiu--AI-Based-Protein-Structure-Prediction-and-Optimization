@@ -1,4 +1,4 @@
-"""Run SA and Beam Search on dataset proteins of several lengths and save the results.
+"""Run SA, Beam Search and the hybrid on dataset proteins of several lengths and save the results.
 
 Usage (from the project root): python main.py
 Writes results/results.csv, results/summary.md and the plots in results/.
@@ -9,9 +9,10 @@ from pathlib import Path
 from statistics import mean
 
 import matplotlib
-matplotlib.use("Agg")  # save figures to files, no window
+matplotlib.use("Agg")
 
 from beam import beam_search
+from hybrid import hybrid_search
 from sa import simulated_annealing
 from shared import fold_to_moves, is_valid_fold, to_hp
 from shared.visualization import save_plots
@@ -24,6 +25,8 @@ PROTEINS_PER_LENGTH = 3
 SA_SEEDS = range(5)
 SA_ITERATIONS = 10_000
 BEAM_WIDTH = 50
+HYBRID_STARTS = 5
+HYBRID_ITERATIONS = 2_000
 
 
 def pick_proteins():
@@ -54,6 +57,9 @@ def run_all(proteins):
         jobs = [("Beam Search", None, lambda: beam_search(sequence, beam_width=BEAM_WIDTH))]
         jobs += [("SA", seed, lambda seed=seed: simulated_annealing(
                      sequence, max_iterations=SA_ITERATIONS, seed=seed)) for seed in SA_SEEDS]
+        jobs += [("Hybrid", seed, lambda seed=seed: hybrid_search(
+                     sequence, beam_width=BEAM_WIDTH, num_starts=HYBRID_STARTS,
+                     max_iterations=HYBRID_ITERATIONS, seed=seed)) for seed in SA_SEEDS]
 
         for algorithm, seed, job in jobs:
             (fold, energy), metrics = job()
@@ -80,26 +86,34 @@ def run_all(proteins):
 
 
 def summarise(runs):
-    """Average the runs per length; SA 'best' is the best seed, averaged over proteins."""
+    """Average the runs per length; 'best' is the best seed per protein, averaged over proteins."""
     rows = []
     for n in LENGTHS:
         beam = [r for r in runs if r["length"] == n and r["algorithm"] == "Beam Search"]
         sa = [r for r in runs if r["length"] == n and r["algorithm"] == "SA"]
+        hybrid = [r for r in runs if r["length"] == n and r["algorithm"] == "Hybrid"]
         sa_best = [min(r["energy"] for r in sa if r["protein_id"] == b["protein_id"]) for b in beam]
+        hybrid_best = [min(r["energy"] for r in hybrid if r["protein_id"] == b["protein_id"])
+                       for b in beam]
         rows.append({
             "length": n,
             "beam_energy": mean(r["energy"] for r in beam),
             "sa_mean_energy": mean(r["energy"] for r in sa),
             "sa_best_energy": mean(sa_best),
+            "hybrid_mean_energy": mean(r["energy"] for r in hybrid),
+            "hybrid_best_energy": mean(hybrid_best),
             "beam_time_s": mean(r["time_s"] for r in beam),
             "sa_time_s": mean(r["time_s"] for r in sa),
+            "hybrid_time_s": mean(r["time_s"] for r in hybrid),
             "beam_candidates": mean(r["candidates"] for r in beam),
             "sa_candidates": mean(r["candidates"] for r in sa),
+            "hybrid_candidates": mean(r["candidates"] for r in hybrid),
             "beam_memory_kib": mean(r["peak_memory_kib"] for r in beam),
             "sa_memory_kib": mean(r["peak_memory_kib"] for r in sa),
+            "hybrid_memory_kib": mean(r["peak_memory_kib"] for r in hybrid),
             "sa_valid_moves": mean(r["valid_candidates"] / r["candidates"] for r in sa),
             "log10_search_space": log10_search_space(n),
-            "all_valid": all(r["valid"] for r in beam + sa),
+            "all_valid": all(r["valid"] for r in beam + sa + hybrid),
         })
     return rows
 
@@ -114,19 +128,23 @@ def write_csv(runs):
 def write_summary(summary):
     lines = [
         f"Settings: {PROTEINS_PER_LENGTH} proteins per length, beam width {BEAM_WIDTH}, "
-        f"SA {SA_ITERATIONS} iterations x {len(SA_SEEDS)} seeds. Values are means over proteins.",
+        f"SA {SA_ITERATIONS} iterations x {len(SA_SEEDS)} seeds, hybrid {HYBRID_STARTS} starts "
+        f"x {HYBRID_ITERATIONS} SA iterations x {len(SA_SEEDS)} seeds. Values are means over proteins.",
         "",
-        "| Length | Beam E | SA mean E | SA best E | Beam time (s) | SA time (s) "
-        "| Beam candidates | SA candidates | SA valid moves | Beam memory (KiB) | SA memory (KiB) "
-        "| Search space | All valid |",
-        "|---|---|---|---|---|---|---|---|---|---|---|---|---|",
+        "| Length | Beam E | SA mean E | SA best E | Hybrid mean E | Hybrid best E "
+        "| Beam time (s) | SA time (s) | Hybrid time (s) "
+        "| Beam candidates | SA candidates | Hybrid candidates | SA valid moves "
+        "| Beam memory (KiB) | SA memory (KiB) | Hybrid memory (KiB) | Search space | All valid |",
+        "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|",
     ]
     for s in summary:
         lines.append(
             f"| {s['length']} | {s['beam_energy']:.1f} | {s['sa_mean_energy']:.1f} "
-            f"| {s['sa_best_energy']:.1f} | {s['beam_time_s']:.2f} | {s['sa_time_s']:.2f} "
-            f"| {s['beam_candidates']:.0f} | {s['sa_candidates']:.0f} | {s['sa_valid_moves']:.0%} "
-            f"| {s['beam_memory_kib']:.0f} | {s['sa_memory_kib']:.0f} "
+            f"| {s['sa_best_energy']:.1f} | {s['hybrid_mean_energy']:.1f} "
+            f"| {s['hybrid_best_energy']:.1f} | {s['beam_time_s']:.2f} | {s['sa_time_s']:.2f} "
+            f"| {s['hybrid_time_s']:.2f} | {s['beam_candidates']:.0f} | {s['sa_candidates']:.0f} "
+            f"| {s['hybrid_candidates']:.0f} | {s['sa_valid_moves']:.0%} "
+            f"| {s['beam_memory_kib']:.0f} | {s['sa_memory_kib']:.0f} | {s['hybrid_memory_kib']:.0f} "
             f"| 10^{s['log10_search_space']:.0f} | {'yes' if s['all_valid'] else 'NO'} |"
         )
     (RESULTS_DIR / "summary.md").write_text("\n".join(lines) + "\n")

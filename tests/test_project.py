@@ -4,6 +4,7 @@ from itertools import product
 import pytest
 
 from beam import beam_search
+from hybrid import hybrid_search
 from sa import simulated_annealing
 from shared import energy, fold_to_moves, is_valid_fold, pivot_move, straight_fold, to_hp
 
@@ -80,8 +81,6 @@ def test_only_hh_contacts_count():
 
 def test_two_contacts():
     """A U-shaped HHPPHH fold has two H-H contacts, so E = -2."""
-    # 0-1-2 along the bottom, 3-4-5 back along the top.
-    # Non-consecutive neighbours: (0, 5) and (1, 4), both H-H.
     fold = [(0, 0), (1, 0), (2, 0), (2, 1), (1, 1), (0, 1)]
     assert energy("HHPPHH", fold) == -2
 
@@ -142,11 +141,67 @@ def test_bad_parameters_raise():
         beam_search("HPH", beam_width=0)
     with pytest.raises(ValueError):
         simulated_annealing("HPH", max_iterations=0)
+    with pytest.raises(ValueError):
+        hybrid_search("HPH", num_starts=0)
+
+
+def test_simulated_annealing_rejects_invalid_start():
+    """SA only starts from a complete, valid fold."""
+    with pytest.raises(ValueError):
+        simulated_annealing("HPPH", start=SQUARE[:3])
+    with pytest.raises(ValueError):
+        simulated_annealing("HPPH", start=[(0, 0), (1, 0), (0, 0), (0, 1)])
+
+
+def test_simulated_annealing_never_worse_than_start():
+    """SA keeps the best fold seen, so it never returns worse than its start."""
+    sequence = "HPHPPHHPHPPHPHHPPHPH"
+    (start, start_energy), _ = beam_search(sequence, beam_width=20)
+    (fold, score), _ = simulated_annealing(sequence, max_iterations=500, seed=0, start=start)
+    assert is_valid_fold(sequence, fold)
+    assert score <= start_energy
+
+
+def test_beam_search_final_beam_is_complete_and_valid():
+    """The folds handed to SA by the hybrid are complete, valid and best first."""
+    sequence = "HPHPPHHPHPPHPHHPPHPH"
+    (_, score), metrics = beam_search(sequence, beam_width=20)
+    final_beam = metrics["final_beam"]
+    assert all(is_valid_fold(sequence, fold) for fold in final_beam)
+    assert energy(sequence, final_beam[0]) == score
+
+
+@pytest.mark.parametrize("sequence", SEQUENCES)
+def test_hybrid_returns_valid_folds(sequence):
+    """The hybrid returns a valid fold whose reported energy is correct."""
+    (fold, score), metrics = hybrid_search(sequence, beam_width=20, max_iterations=500, seed=0)
+    assert is_valid_fold(sequence, fold)
+    assert score == energy(sequence, fold)
+    assert metrics["candidates"] == metrics["valid"] + metrics["invalid"]
+
+
+def test_hybrid_never_worse_than_beam_search():
+    """The global best includes Beam Search's own answer, so the hybrid is never worse."""
+    sequence = "HPHPPHHPHPPHPHHPPHPH"
+    (_, beam_score), beam_metrics = beam_search(sequence, beam_width=5)
+    (_, score), metrics = hybrid_search(sequence, beam_width=5, num_starts=3,
+                                        max_iterations=500, seed=0)
+    assert score <= beam_score
+    assert metrics["candidates"] == beam_metrics["candidates"] + 3 * 500
+
+
+def test_hybrid_is_reproducible():
+    """The same seed gives the same hybrid result."""
+    sequence = "HPHPPHHPHPPHPHHPPHPH"
+    first, _ = hybrid_search(sequence, beam_width=5, max_iterations=500, seed=7)
+    second, _ = hybrid_search(sequence, beam_width=5, max_iterations=500, seed=7)
+    assert first == second
 
 
 @pytest.mark.parametrize("algorithm", [
     lambda s: beam_search(s, beam_width=20),
     lambda s: simulated_annealing(s, max_iterations=2_000, seed=0),
+    lambda s: hybrid_search(s, beam_width=20, max_iterations=500, seed=0),
 ])
 @pytest.mark.parametrize("sequence", SEQUENCES)
 def test_convergence_history(algorithm, sequence):

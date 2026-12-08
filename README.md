@@ -1,7 +1,8 @@
 # Protein Structure Prediction on the 2D HP Lattice
 
-Simulated Annealing and Beam Search for folding protein sequences on a 2D
-square lattice, with an experimental comparison on sequences of 50–300 residues.
+Simulated Annealing, Beam Search and a hybrid of the two (Beam Search, then SA
+from its best folds) for folding protein sequences on a 2D square lattice, with
+an experimental comparison on sequences of 50–300 residues.
 
 ## How to run
 
@@ -12,7 +13,7 @@ python -m venv .venv
 .venv/bin/python main.py      # experiments: ~7 minutes, writes results/
 ```
 
-To fold your own sequence with both algorithms:
+To fold your own sequence with all three algorithms:
 
 ```bash
 .venv/bin/python main.py --sequence ACDEFGHIKLMNPQRSTVWY --beam-width 50 --sa-iterations 10000
@@ -23,15 +24,17 @@ To fold your own sequence with both algorithms:
 | `--sequence` | Amino acid sequence (one-letter codes); its length is the protein length | none: run the experiments |
 | `--beam-width` | Beam Search width B (its computational budget) | 50 |
 | `--sa-iterations` | SA iteration budget | 10000 |
-| `--seed` | SA random seed | 0 |
+| `--seed` | Random seed for SA and the hybrid | 0 |
 | `--hh`, `--hp`, `--pp` | Contact energies for H-H, H-P and P-P pairs | −1, 0, 0 |
 
 For each algorithm it prints the energy, whether the fold is valid, the
 candidates explored (valid and invalid), pruned folds (Beam Search), time, peak
 memory, and the fold both as moves (`R`, `U`, `L`, `D` per bond) and as
 coordinates. It also saves plots to `results/custom_fold_beam.png`,
-`results/custom_fold_sa.png` and `results/custom_convergence.png`. Invalid letters or parameters give a short error
-message.
+`results/custom_fold_sa.png`, `results/custom_fold_hybrid.png` and
+`results/custom_convergence.png`. Invalid letters or parameters give a short
+error message. The hybrid uses `--beam-width` and `--seed`, with 5 starts and
+2,000 SA iterations per start, as in the experiments.
 
 The input is amino acid letters, not H/P letters: `H` is histidine, which is
 polar, so `--sequence HHPP` becomes `PPHH` (P is proline, which is hydrophobic).
@@ -45,6 +48,7 @@ polar, so `--sequence HHPP` becomes `PPHH` (P is proline, which is hydrophobic).
 | `shared/visualization.py` | Fold plot and comparison charts |
 | `sa/simulated_annealing.py` | Simulated Annealing |
 | `beam/beam_search.py` | Beam Search |
+| `hybrid/hybrid_search.py` | Hybrid: Beam Search, then SA from its best folds |
 | `experiments.py` | Experiment runner |
 | `main.py` | Command line: run the experiments or fold one sequence |
 | `tests/test_project.py` | Correctness tests |
@@ -130,7 +134,9 @@ Examples (all in the tests): `HPPH` as a square has E = −1; `HH` has E = 0;
 `sa/simulated_annealing.py`. SA is a local search that sometimes accepts worse
 solutions, so it can escape local optima.
 
-1. **Start** from the straight chain `(0,0), (1,0), …, (n−1,0)` (energy 0).
+1. **Start** from the straight chain `(0,0), (1,0), …, (n−1,0)` (energy 0),
+   or from a given complete fold (`start=`, used by the hybrid). A start fold
+   that is incomplete or invalid is rejected with an error.
 2. **Neighbour move (pivot move):** pick a random residue `k` between 1 and
    n−2 and rotate every residue after it by 90° (clockwise or anticlockwise,
    chosen at random) around residue `k`. The chain stays connected by
@@ -185,7 +191,47 @@ prefix may leave H residues free to form more contacts later. Such a prefix can
 be pruned, and the optimum lost with it. The bounding-box tie-break (prefer
 compact folds) reduces this but does not remove it; a wider beam does.
 
-## 6. Search-space reduction
+## 6. Hybrid: Beam Search + Simulated Annealing
+
+`hybrid/hybrid_search.py`. The hybrid runs the two existing algorithms one
+after the other; it adds no new search logic.
+
+1. **Phase 1, Beam Search** (`beam_search`, unchanged): builds complete folds
+   with width B. Besides returning its best fold, it keeps its last beam
+   (`final_beam`): up to B complete, valid folds, best first.
+2. **Phase 2, SA** (`simulated_annealing`, unchanged except for the optional
+   `start` fold): from each of the best K folds of that beam, run SA for I
+   iterations with the same pivot moves, Metropolis rule and cooling as plain
+   SA. Each run gets its own seed, drawn from the hybrid's seed, so the whole
+   hybrid is reproducible.
+3. **Result:** the best fold over all K runs. Each SA run keeps the best fold
+   it visits, including its start, so the hybrid is never worse than Beam
+   Search with the same B (checked by a test).
+
+Both phases are called without their timing decorator (`__wrapped__`), so the
+hybrid is timed and measured once as a whole and both phases add to the same
+candidate counters. Its convergence history is Beam Search's curve followed by
+every SA point that beats the best fold found so far.
+
+**Why combining might help.** Beam Search decides on partial folds and never
+revisits a decision (§5). SA can change any part of a complete fold, including
+the first residues, and can accept worse moves to leave the fold Beam Search
+ended in. In the other direction, plain SA spends much of its budget just
+making a straight chain compact; starting from a compact Beam Search fold skips
+that.
+
+**Why it might not.** On a compact fold most pivot moves cause an overlap, and
+a pivot move rotates the whole tail, which is a large change for a compact
+fold. The K starts come from the same final beam and often share most of their
+moves, so they are not very different from each other.
+
+**Budget.** In the experiments B = 50 (the same as Beam Search), K = 5 and
+I = 2,000, so phase 2 uses 10,000 SA iterations, the same as one plain SA run.
+One hybrid run therefore costs about one Beam Search run plus one SA run. The
+SA temperatures are the same as plain SA (T0 = 2.0, Tf = 0.01); they were not
+tuned for the hybrid.
+
+## 7. Search-space reduction
 
 **Size of the space.** After the first bond is fixed, each further residue has
 at most 3 directions (it cannot go back onto the previous residue), so there
@@ -195,11 +241,12 @@ large to enumerate.)
 
 | Technique | Used in | Effect |
 |---|---|---|
-| Reject invalid folds immediately | Both | An overlapping candidate is never scored or expanded, so no work is spent on its descendants. |
+| Reject invalid folds immediately | All three | An overlapping candidate is never scored or expanded, so no work is spent on its descendants. |
 | Fixed beam width B | Beam Search | Only B folds survive each level, so the work per level is bounded by 4B candidates instead of growing ×3 each level. This changes the cost from exponential, O(3^n), to polynomial, O(n²B). |
 | Symmetry breaking | Beam Search | Residue 0 is fixed at the origin (removes translations), the first bond points right (removes the 4 rotations), and the first turn must go up (removes the mirror image). Every fold has 8 equivalent copies under rotation and reflection; we explore only one of them. |
 | No duplicate states | Beam Search | Each child is its parent plus one new cell, and different parents differ, so the beam can never contain the same fold twice. No duplicate check is needed. |
 | Best-so-far, fixed budget | SA | SA visits exactly `max_iterations` candidates, regardless of n. |
+| Search near good folds only | Hybrid | Phase 1 uses all of Beam Search's reductions; phase 2 searches only around the K best complete folds, K·I candidates in total. |
 
 **Measured effect** (from the experiments below): at n = 300, Beam Search
 generated 58,820 candidates and pruned about 20,000 valid partial folds, out of
@@ -211,7 +258,7 @@ exhaustive. The test `test_wide_beam_matches_brute_force` checks that, for an
 8-residue sequence, an unpruned beam finds the same optimum as trying every
 possible walk. So the beam width is the only source of approximation.
 
-## 7. Local improvement
+## 8. Local improvement
 
 The **pivot move** in SA is the local improvement mechanism: a rotation of part
 of the chain around one residue. It always keeps the chain connected; overlaps
@@ -219,10 +266,11 @@ are detected by `is_valid_fold` and the move is rejected, so the current fold
 is always valid. Improving moves are always accepted, and the best fold is kept,
 so the final structure is never worse than any fold SA visited.
 
-Beam Search does not apply local improvement to its result. Combining the two
-(a hybrid) was deliberately left out of scope.
+Plain Beam Search does not apply local improvement to its result. The hybrid
+(§6) does: its SA phase is a local improvement of Beam Search's best complete
+folds.
 
-## 8. Time and space complexity
+## 9. Time and space complexity
 
 Notation: n = sequence length, B = beam width, I = SA iterations.
 
@@ -263,13 +311,27 @@ and to refine at low T. Cooling too fast makes SA behave like a greedy descent
 that freezes in a local optimum; cooling too slowly wastes the budget accepting
 bad moves.
 
+### Hybrid
+
+Phase 1 is one Beam Search run; phase 2 is K SA runs of I iterations, one after
+the other.
+
+- **Time:** O(n²·B) + K·O(I·n) = **O(n²·B + K·I·n)**.
+- **Space:** **O(n·B)**: the beam phase dominates. The K start folds take
+  O(K·n) ≤ O(n·B) and each SA run needs O(n).
+- **Candidates generated:** Beam Search's ≈ 4·B·(n−2) plus exactly K·I.
+
+**Effect of B, K and I.** A larger B gives better starts at O(n²·B) cost; K and
+I set the SA budget linearly. With the settings used (K·I = 10,000), the hybrid
+costs about one Beam Search run plus one SA run.
+
 ### Trade-off
 
 Beam Search's cost grows with n² but its quality scales well. SA's cost per run
 is linear in n and fixed by the budget, but with a fixed budget its quality per
 residue drops as n grows. The measurements below confirm both.
 
-## 9. Experimental methodology
+## 10. Experimental methodology
 
 - **Data:** the first 3 proteins of each length 50, 100, 150, 200, 250 and 300
   in `data/proteinas_test.csv` (18 proteins), converted to H/P.
@@ -277,6 +339,9 @@ residue drops as n grows. The measurements below confirm both.
 - **Simulated Annealing:** I = 10,000, T0 = 2.0, Tf = 0.01, 5 runs per protein
   with seeds 0–4 (SA is random). We report the mean over seeds and the best
   seed.
+- **Hybrid:** B = 50, K = 5 starts, I = 2,000 SA iterations per start (the
+  same T0 and Tf), 5 runs per protein with seeds 0–4, reported like SA. Its
+  time, memory and candidates include both phases.
 - **Metrics** (`shared/metrics.py`): final energy, wall-clock time
   (`perf_counter`), peak Python memory (`tracemalloc`), candidates generated
   (valid and invalid), pruned folds (Beam Search), and a convergence history:
@@ -285,15 +350,16 @@ residue drops as n grows. The measurements below confirm both.
 - **Aggregation:** each value in the table is the mean over the 3 proteins of
   that length.
 - **Environment:** one run on a Mac, Python 3.15. `tracemalloc` slows Python
-  code down noticeably; it is on for both algorithms, so the comparison is
-  fair, but absolute times are higher than without it.
+  code down noticeably (about 3× for both Beam Search and SA in a separate
+  check); it is on for all three algorithms, so the comparison is fair, but
+  absolute times are higher than without it.
 
-Everything is reproducible with `python main.py`. All 108 runs are in
+Everything is reproducible with `python main.py`. All 198 runs are in
 `results/results.csv`, one row each, including the predicted structure in the
 `fold` column (one move letter per bond, starting at `(0, 0)`). The table is in
 `results/summary.md`.
 
-## 10. Results and comparison
+## 11. Results and comparison
 
 | Length | Beam E | SA mean E | SA best E | Beam time (s) | SA time (s, one run) | Beam candidates | SA candidates | SA valid moves | Beam memory (KiB) | SA memory (KiB) | Search space | All valid |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|
@@ -353,7 +419,7 @@ with seed 0:
   placed so far), so it only becomes the final energy at the last level. SA
   converges sooner but to a much worse energy.
 
-## 11. Limitations and conclusions
+## 12. Limitations and conclusions
 
 ### Limitations
 
